@@ -1,0 +1,295 @@
+import type { Card, CardView, GameAction, GameMode, HiddenCard, NormalRank, PlayerState, PlayerView, RoomState, RoomView, Seat, Suit } from '../types/game'
+
+export const RANKS: NormalRank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
+export const SUITS: Suit[] = ['sun', 'moon', 'bloom', 'core']
+
+export const STARTING_CHIPS = 100_000
+export const MATCH_TRADE_LIMIT = 4
+
+export const rankIndex = (rank: Card['rank']): number => (rank === 'JOKER' ? -1 : RANKS.indexOf(rank))
+export const isHiddenCard = (card: CardView): card is HiddenCard => card.hidden === true
+export const isJoker = (card: CardView): boolean => !isHiddenCard(card) && (card.joker === true || card.rank === 'JOKER')
+export const visibleCards = (hand: CardView[]): Card[] => hand.filter((card): card is Card => !isHiddenCard(card))
+
+export function toRoomView(state: RoomState, viewer: Seat): RoomView {
+  const opponent = (1 - viewer) as Seat
+  // Prototype redaction: move this to a Supabase RPC/Edge Function for server-side anti-cheat.
+  const players = state.players.map((player, index): PlayerView =>
+    index === opponent && state.gameMode === 'blind_hand'
+      ? { ...player, hand: player.hand.map((_, index) => ({ id: `hidden-${index}`, hidden: true })) }
+      : { ...player, hand: [...player.hand] },
+  ) as [PlayerView, PlayerView]
+  return { ...state, players }
+}
+
+export function shuffle<T>(items: T[]): T[] {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[out[i], out[j]] = [out[j], out[i]]
+  }
+  return out
+}
+
+export function createDeck(): Card[] {
+  const deck: Card[] = []
+  for (const suit of SUITS) for (const rank of RANKS) deck.push({ id: `${suit}-${rank}`, rank, suit })
+  for (const suit of SUITS) deck.push({ id: `joker-${suit}`, rank: 'JOKER', suit, joker: true })
+  return shuffle(deck)
+}
+
+export function makeCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+  return Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+}
+
+function drawOne(state: RoomState, seat: Seat): Card | null {
+  const card = state.deck.pop() ?? null
+  if (card) state.players[seat].hand.push(card)
+  return card
+}
+
+export function createRoom(
+  code: string,
+  names: [string, string],
+  gameMode: GameMode = 'standard',
+  chips: [number, number] = [STARTING_CHIPS, STARTING_CHIPS],
+  isPublic = false,
+): RoomState {
+  const deck = createDeck()
+  // Jokers cannot open the board; deal another normal card instead.
+  const openingIndex = deck.findIndex((card) => !isJoker(card))
+  const opening = deck.splice(openingIndex >= 0 ? openingIndex : 0, 1)[0]
+  const board: (Card | null)[] = Array<Card | null>(13).fill(null)
+  board[rankIndex(opening.rank)] = opening
+
+  const players: [PlayerState, PlayerState] = [
+    { name: names[0], hand: deck.splice(0, 4), chips: chips[0] },
+    { name: names[1], hand: deck.splice(0, 4), chips: chips[1] },
+  ]
+
+  return {
+    code,
+    gameMode,
+    isPublic,
+    players,
+    board,
+    deck,
+    discardPile: [],
+    scores: [0, 0],
+    draws: [MATCH_TRADE_LIMIT, MATCH_TRADE_LIMIT],
+    drawnThisTurn: [[], []],
+    turn: 0,
+    status: names[1] ? 'playing' : 'waiting',
+    winner: null,
+    revision: 1,
+    scoreEvent: null,
+    rematchVotes: {},
+  }
+}
+
+function resetMatch(state: RoomState): RoomState {
+  const fresh = createRoom(
+    state.code,
+    [state.players[0].name, state.players[1].name],
+    state.gameMode ?? 'standard',
+    [state.players[0].chips, state.players[1].chips],
+    state.isPublic,
+  )
+  for (const seat of [0, 1] as Seat[]) {
+    const old = state.players[seat]
+    const next = fresh.players[seat]
+    next.profileId = old.profileId
+    next.glyphId = old.glyphId
+    next.avatarUrl = old.avatarUrl
+    next.isBot = old.isBot
+  }
+  return fresh
+}
+
+function voteKey(state: RoomState, seat: Seat): string {
+  return state.players[seat].profileId ?? `seat-${seat}`
+}
+
+// 2 when not between two cards, 4 at unequal distances, 7 when centred.
+export function scoreForSlot(board: (Card | null)[], slot: number): number {
+  let left = slot - 1
+  let right = slot + 1
+  while (left >= 0 && board[left] === null) left--
+  while (right < board.length && board[right] === null) right++
+  if (left < 0 || right >= board.length) return 2
+  return slot - left === right - slot ? 7 : 4
+}
+
+export function playableCards(hand: CardView[], board: (Card | null)[]): Card[] {
+  return hand.filter((card): card is Card => {
+    if (isHiddenCard(card)) return false
+    if (isJoker(card)) return true
+    const slot = rankIndex(card.rank)
+    if (slot < 0) return false
+    const occupant = board[slot]
+    return !occupant || isJoker(occupant)
+  })
+}
+
+function clone(state: RoomState): RoomState {
+  return {
+    ...state,
+    players: [
+      { ...state.players[0], hand: [...state.players[0].hand] },
+      { ...state.players[1], hand: [...state.players[1].hand] },
+    ],
+    board: [...state.board],
+    deck: [...state.deck],
+    discardPile: [...(state.discardPile ?? [])],
+    scores: [...state.scores] as [number, number],
+    draws: [...state.draws] as [number, number],
+    drawnThisTurn: [
+      [...(state.drawnThisTurn?.[0] ?? [])],
+      [...(state.drawnThisTurn?.[1] ?? [])],
+    ],
+    rematchVotes: { ...(state.rematchVotes ?? {}) },
+  }
+}
+
+function endTurn(next: RoomState, seat: Seat): void {
+  next.turn = (1 - seat) as Seat
+  next.drawnThisTurn = [[], []]
+}
+
+function finishIfDone(state: RoomState): void {
+  if (!state.board.every(Boolean)) return
+  state.status = 'finished'
+  state.winner = state.scores[0] === state.scores[1] ? null : state.scores[0] > state.scores[1] ? 0 : 1
+}
+
+export function applyAction(state: RoomState, action: GameAction): RoomState {
+  if (action.type === 'rematch') return resetMatch(state)
+
+  if (action.type === 'rematchVote') {
+    if (state.status !== 'finished') return state
+    const next = clone(state)
+    // Accept both the session id and the room's seat fallback so guest/legacy rooms agree.
+    next.rematchVotes = {
+      ...(state.rematchVotes ?? {}),
+      [action.playerId]: true,
+      [voteKey(state, action.seat)]: true,
+    }
+    next.revision++
+    const bothVoted = ([0, 1] as Seat[]).every((seat) => next.rematchVotes![voteKey(state, seat)])
+    return bothVoted ? resetMatch(next) : next
+  }
+
+  if (action.type === 'join') {
+    if (state.players[action.seat].name) return state
+    const next = clone(state)
+    next.players[action.seat].name = action.name
+    if (next.players.every((player) => player.name)) next.status = 'playing'
+    next.revision++
+    return next
+  }
+
+  // Chip grants are economy-only: they never touch the board, trades, or turn.
+  if (action.type === 'addChips' && Number.isFinite(action.amount) && action.amount > 0) {
+    const next = clone(state)
+    next.players[action.seat].chips += Math.floor(action.amount)
+    next.revision++
+    return next
+  }
+
+  if (state.status !== 'playing' || state.turn !== action.seat) return state
+
+  if (action.type === 'pass') {
+    if (playableCards(state.players[action.seat].hand, state.board).length > 0) return state
+    const next = clone(state)
+    endTurn(next, action.seat)
+    next.revision++
+    return next
+  }
+
+  if (action.type === 'play') {
+    const card = state.players[action.seat].hand.find((item) => item.id === action.cardId)
+    if (!card || action.slot < 0 || action.slot > 12) return state
+    const occupant = state.board[action.slot]
+    if (occupant && !isJoker(occupant)) return state
+
+    const next = clone(state)
+    next.players[action.seat].hand = next.players[action.seat].hand.filter((item) => item.id !== card.id)
+
+    if (occupant && isJoker(occupant)) {
+      // Real card onto a joker slot steals the joker, scores nothing, and ends the turn.
+      if (isJoker(card) || rankIndex(card.rank) !== action.slot) return state
+      next.board[action.slot] = card
+      next.players[action.seat].hand.push(occupant)
+      next.scoreEvent = null
+    } else {
+      if (!isJoker(card) && rankIndex(card.rank) !== action.slot) return state
+      const points = scoreForSlot(state.board, action.slot)
+      next.board[action.slot] = card
+      next.scores[action.seat] += points
+      next.scoreEvent = { token: Date.now() + Math.random(), seat: action.seat, slot: action.slot, points }
+    }
+
+    while (next.players[action.seat].hand.length < 4) {
+      if (!drawOne(next, action.seat)) break
+    }
+    endTurn(next, action.seat)
+    next.revision++
+    finishIfDone(next)
+    return next
+  }
+
+  if (action.type === 'trade') {
+    if (state.draws[action.seat] <= 0) return state
+    const fresh = state.drawnThisTurn?.[action.seat] ?? []
+    const card = state.players[action.seat].hand.find((item) => item.id === action.cardId && !fresh.includes(item.id))
+    if (!card) return state
+
+    const next = clone(state)
+    next.players[action.seat].hand = next.players[action.seat].hand.filter((item) => item.id !== card.id)
+    next.discardPile = [...(next.discardPile ?? []), card]
+    const drawn = drawOne(next, action.seat)
+    if (drawn) next.drawnThisTurn![action.seat].push(drawn.id)
+    next.scores[action.seat] -= 1
+    next.draws[action.seat] -= 1
+    next.revision++
+    return next
+  }
+
+  if (action.type === 'tradeAll') {
+    if (playableCards(state.players[action.seat].hand, state.board).length > 0) return state
+    const next = clone(state)
+    next.discardPile = [...(next.discardPile ?? []), ...next.players[action.seat].hand]
+    next.players[action.seat].hand = []
+    for (let i = 0; i < 4; i++) {
+      if (!drawOne(next, action.seat)) break
+    }
+    endTurn(next, action.seat)
+    next.revision++
+    return next
+  }
+
+  return state
+}
+
+export function botAction(state: RoomState): GameAction | null {
+  const seat: Seat = 1
+  const playable = playableCards(state.players[seat].hand, state.board)
+  let best: { cardId: string; slot: number; points: number } | null = null
+  for (const card of playable) {
+    const slots = isJoker(card) ? RANKS.map((_, index) => index).filter((slot) => !state.board[slot]) : [rankIndex(card.rank)]
+    for (const slot of slots) {
+      const points = scoreForSlot(state.board, slot)
+      if (!best || points > best.points) best = { cardId: card.id, slot, points }
+    }
+  }
+  if (best) return { type: 'play', seat, cardId: best.cardId, slot: best.slot }
+
+  if (state.draws[seat] > 0) {
+    const fresh = state.drawnThisTurn?.[seat] ?? []
+    const tradable = state.players[seat].hand.find((card) => !fresh.includes(card.id))
+    if (tradable) return { type: 'trade', seat, cardId: tradable.id }
+  }
+
+  return { type: 'tradeAll', seat }
+}

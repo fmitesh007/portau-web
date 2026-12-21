@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import { motion } from 'framer-motion'
+import type { Profile } from '../types/game'
+import { continueAsGuest, login, logout, register } from '../lib/auth'
+import { AvatarFrame } from './AvatarFrame'
+
+type Props = {
+  profile: Profile | null
+  onProfileChange: (profile: Profile) => void
+  onClose?: () => void
+  onLogout?: () => void
+  embedded?: boolean
+}
+
+type Tab = 'signin' | 'register'
+
+export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedded = false }: Props) {
+  const [tab, setTab] = useState<Tab>('signin')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async () => {
+    setError('')
+    if (tab === 'register' && password !== confirm) {
+      setError('Passwords do not match')
+      return
+    }
+    setBusy(true)
+    try {
+      const next = tab === 'signin'
+        ? await login(username, password)
+        : await register(username, password)
+      onProfileChange(next)
+      onClose?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const guest = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      onProfileChange(await continueAsGuest(username))
+      onClose?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start guest session')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const signOut = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      await logout()
+      onLogout?.()
+      onClose?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not sign out')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const body = (
+    <div className={`store-panel auth-panel ${embedded ? 'auth-inline' : 'relative'}`}>
+      <header className="store-header">
+        <div>
+          <p className="store-title">{profile ? 'ACCOUNT' : 'TENNO ID'}</p>
+          <p className="store-subtitle">SAVE CHIPS ACROSS SESSIONS</p>
+        </div>
+        {onClose && <button className="store-close" onClick={onClose} aria-label="Close account panel">[ X ]</button>}
+      </header>
+
+      <div className="store-body">
+        <div className="store-content auth-content">
+          {profile ? (
+            <section className="settings-session">
+              <div className="auth-profile-row">
+                <AvatarFrame variant="cyan" className="h-14 w-14" glyphId={profile.glyphId} avatarUrl={profile.avatarUrl} />
+                <div>
+                  <p className="font-chakra text-xl tracking-widest text-white">{profile.username}</p>
+                  <p className="font-rajdhani text-xs tracking-widest text-cyan-200/70">
+                    {profile.isGuest ? 'GUEST / OFFLINE' : 'SIGNED IN'} · {profile.chips.toLocaleString()} CHIPS
+                  </p>
+                </div>
+              </div>
+              <button className="store-button settings-leave" disabled={busy} onClick={() => void signOut()}>SIGN OUT</button>
+            </section>
+          ) : (
+            <>
+              <nav className="store-tabs auth-tabs" aria-label="Account actions">
+                {([['signin', 'SIGN IN'], ['register', 'REGISTER']] as [Tab, string][]).map(([id, label]) => (
+                  <button key={id} className={`store-tab ${tab === id ? 'is-active' : ''}`} onClick={() => { setTab(id); setError('') }}>
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              <div className="auth-form">
+                <label className="block">
+                  <span className="field-label">USERNAME</span>
+                  <input className="field-input" value={username} maxLength={16} autoCapitalize="none" onChange={(event) => setUsername(event.target.value)} placeholder="Your Tenno name" />
+                </label>
+                <label className="block">
+                  <span className="field-label">PASSWORD</span>
+                  <input className="field-input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 6 characters" onKeyDown={(event) => { if (event.key === 'Enter') void submit() }} />
+                </label>
+                {tab === 'register' && (
+                  <label className="block">
+                    <span className="field-label">CONFIRM PASSWORD</span>
+                    <input className="field-input" type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="Repeat password" />
+                  </label>
+                )}
+                {error && <p className="font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
+                <button className="store-button" disabled={busy} onClick={() => void submit()}>
+                  {busy ? 'PLEASE WAIT...' : tab === 'signin' ? 'SIGN IN' : 'CREATE ACCOUNT'}
+                </button>
+                <button className="ghost-button" disabled={busy} onClick={() => void guest()}>CONTINUE AS GUEST</button>
+                <p className="settings-hint">Guest sessions save chips in this browser only.</p>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+
+  if (embedded) return body
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Account"
+      className="store-backdrop"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }}
+    >
+      <motion.div initial={{ scale: 0.94, y: 18 }} animate={{ scale: 1, y: 0 }} className="w-full max-w-md">
+        {body}
+      </motion.div>
+    </motion.div>
+  )
+}
