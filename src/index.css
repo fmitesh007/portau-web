@@ -297,7 +297,9 @@ body {
 }
 .field-input {
   width: 100%;
+  min-height: 42px;
   padding: 0.65rem 0.9rem;
+  font-size: 16px;
   border: 1px solid rgba(0, 216, 255, 0.3);
   background: rgba(4, 12, 16, 0.9);
   color: #eaf6ff;
@@ -417,6 +419,7 @@ body {
   background: linear-gradient(120deg, transparent 35%, rgba(255, 255, 255, 0.3) 50%, transparent 65%);
   opacity: 0.22;
 }
+.card-face.is-interactive { touch-action: none; }
 .card-face.is-interactive {
   transition: transform 0.18s ease, filter 0.18s ease, box-shadow 0.18s ease;
 }
@@ -543,15 +546,22 @@ body {
 .store-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 100;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1rem;
+  overflow-y: auto;
+  padding: 0.75rem;
   background: rgba(2, 4, 6, 0.86);
   backdrop-filter: blur(6px);
 }
 .store-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 420px);
+  max-height: 90dvh;
+  overflow: hidden;
   border: 1px solid #65717a;
   background: rgba(10, 14, 18, 0.96);
   box-shadow:
@@ -621,6 +631,7 @@ body {
   grid-template-columns: 12rem minmax(0, 1fr);
   min-height: 0;
   flex: 1;
+  overflow: hidden;
 }
 .store-tabs {
   display: flex;
@@ -653,6 +664,8 @@ body {
   min-height: 0;
   overflow-y: auto;
   padding: 1.4rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 216, 255, 0.35) transparent;
 }
 .store-grid {
   display: grid;
@@ -943,7 +956,8 @@ body {
 .opponent-hand { min-height: 6.4rem; }
 
 .slot-card {
-  transform: rotate(-14deg);
+  --slot-scale: 1;
+  transform: rotate(-14deg) scale(var(--slot-scale));
   transform-origin: center;
   filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 10px rgba(0, 216, 255, 0.12));
 }
@@ -1011,6 +1025,37 @@ body {
 .lobby-card-copy { font-family: 'Rajdhani', sans-serif; font-size: 0.78rem; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.5); }
 .lobby-tabs { display: flex; border-right: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .lobby-form { display: grid; gap: 0.9rem; margin-top: 1.2rem; text-align: left; }
+.lobby-stake { display: grid; gap: 0.5rem; margin-top: 1rem; text-align: left; }
+.stake-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 0.35rem; }
+.stake-preset {
+  min-height: 38px;
+  padding: 0.35rem 0.4rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.35);
+  color: rgba(255, 255, 255, 0.55);
+  font-family: var(--font-rajdhani);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.stake-preset.is-active {
+  border-color: #00d8ff;
+  background: rgba(0, 130, 155, 0.25);
+  color: #bff7ff;
+}
+.lobby-stake-value {
+  font-family: var(--font-rajdhani);
+  font-size: 0.8rem;
+  letter-spacing: 0.16em;
+  color: #ffd894;
+}
+.lobby-stake-warning {
+  font-family: var(--font-rajdhani);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  color: #ffb3a7;
+}
 .lobby-room-code {
   margin-top: 0.4rem;
   font-family: 'Chakra Petch', sans-serif;
@@ -1059,3 +1104,27 @@ body {
   .rules-button { font-size: 0.48rem; padding: 0.16rem 0.3rem; }
 }
 
+
+@media (max-width: 900px) {
+  .store-backdrop { padding: 0.75rem; }
+}
+
+@media (max-width: 640px), (max-height: 500px) {
+  .slot-card { --slot-scale: 0.5; }
+  .blade { height: clamp(76px, 22vh, 112px); }
+  .blade-label { font-size: 16px; }
+  .table-grid-compact { grid-template-rows: 14% 14% 32% 26% 14%; padding-inline: 1%; }
+  .hud-label { font-size: 0.62rem; letter-spacing: 0.1em; }
+  .opponent-hand { min-height: 4.2rem; scale: 0.8; }
+  .hand-card .card-face { scale: 0.8; }
+  .trade-cluster { right: 8px; bottom: 8px; width: 152px; }
+  .discard-plaque { width: 120px; height: 48px; margin-bottom: 4px; }
+  .discard-plaque-text { font-size: 0.5rem; }
+  .action-caption, .remaining-trades { font-size: 0.52rem; }
+  .trade-all-button { padding: 0.25rem; font-size: 0.58rem; }
+  .pass-button { font-size: 0.5rem; }
+  .lobby-room-code { font-size: 2.6rem; }
+  .panel-frame { padding: 1rem; }
+  .field-input, .store-tab { min-height: 42px; font-size: 16px; }
+  .action-button, .ghost-button, .store-button, .stake-preset { min-height: 44px; }
+}

@@ -43,7 +43,7 @@ export async function deleteStalePublicRooms(): Promise<void> {
 }
 
 // Generated columns from migration 002 keep this query indexable.
-export async function findPublicRoom(gameMode: GameMode, excludeCode?: string): Promise<RoomState | null> {
+export async function findPublicRoom(gameMode: GameMode, bet: number, excludeCode?: string): Promise<RoomState | null> {
   if (!supabase) return null
   void deleteStalePublicRooms()
   const cutoff = new Date(Date.now() - 5 * 60_000).toISOString()
@@ -52,6 +52,7 @@ export async function findPublicRoom(gameMode: GameMode, excludeCode?: string): 
     .select('code,state')
     .eq('is_public', true)
     .eq('game_mode', gameMode)
+    .eq('stake', bet)
     .eq('room_status', 'waiting')
     .gte('created_at', cutoff)
     .order('created_at', { ascending: true })
@@ -68,6 +69,7 @@ export type QueueEntry = {
   username: string
   room_code: string
   game_mode: GameMode
+  bet: number
   created_at: string
 }
 

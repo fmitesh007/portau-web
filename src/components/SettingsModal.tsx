@@ -59,13 +59,13 @@ export function SettingsModal({ code, gameMode, onClose, onLeave, profile, onPro
       role="dialog"
       aria-modal="true"
       aria-label="Game settings"
-      className="store-backdrop"
+      className="store-backdrop fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto p-3 sm:p-6"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}
     >
       <motion.div
         initial={{ scale: 0.94, y: 18 }}
         animate={{ scale: 1, y: 0 }}
-        className="store-panel settings-panel relative flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden"
+        className="store-panel settings-panel relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden"
       >
         <header className="store-header">
           <div>

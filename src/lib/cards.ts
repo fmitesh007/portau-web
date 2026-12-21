@@ -55,6 +55,7 @@ export function createRoom(
   gameMode: GameMode = 'standard',
   chips: [number, number] = [STARTING_CHIPS, STARTING_CHIPS],
   isPublic = false,
+  bet = 0,
 ): RoomState {
   const deck = createDeck()
   // Jokers cannot open the board; deal another normal card instead.
@@ -72,6 +73,8 @@ export function createRoom(
     code,
     gameMode,
     isPublic,
+    bet: Math.max(0, Math.floor(bet)),
+    chipsSettled: false,
     players,
     board,
     deck,
@@ -95,6 +98,7 @@ function resetMatch(state: RoomState): RoomState {
     state.gameMode ?? 'standard',
     [state.players[0].chips, state.players[1].chips],
     state.isPublic,
+    state.bet ?? 0,
   )
   for (const seat of [0, 1] as Seat[]) {
     const old = state.players[seat]
@@ -158,17 +162,30 @@ function endTurn(next: RoomState, seat: Seat): void {
   next.drawnThisTurn = [[], []]
 }
 
+// Transfer the stake exactly once when the 13th slot fills.
+function settleMatch(state: RoomState): void {
+  if (state.status !== 'finished' || state.chipsSettled) return
+  state.chipsSettled = true
+  const bet = Math.max(0, Math.floor(state.bet ?? 0))
+  if (!bet || state.winner === null) return
+  const loser = (1 - state.winner) as Seat
+  state.players[state.winner].chips += bet
+  state.players[loser].chips = Math.max(0, state.players[loser].chips - bet)
+}
+
 function finishIfDone(state: RoomState): void {
   if (!state.board.every(Boolean)) return
   state.status = 'finished'
   state.winner = state.scores[0] === state.scores[1] ? null : state.scores[0] > state.scores[1] ? 0 : 1
+  settleMatch(state)
 }
 
 export function applyAction(state: RoomState, action: GameAction): RoomState {
-  if (action.type === 'rematch') return resetMatch(state)
+  const bet = Math.max(0, Math.floor(state.bet ?? 0))
+  if (action.type === 'rematch') return state.players.every((player) => player.chips >= bet) ? resetMatch(state) : state
 
   if (action.type === 'rematchVote') {
-    if (state.status !== 'finished') return state
+    if (state.status !== 'finished' || state.players[action.seat].chips < bet) return state
     const next = clone(state)
     // Accept both the session id and the room's seat fallback so guest/legacy rooms agree.
     next.rematchVotes = {
@@ -185,6 +202,22 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     if (state.players[action.seat].name) return state
     const next = clone(state)
     next.players[action.seat].name = action.name
+    if (next.players.every((player) => player.name)) next.status = 'playing'
+    next.revision++
+    return next
+  }
+
+  if (action.type === 'joinP2P') {
+    if (state.players[action.seat].name || action.chips < bet) return state
+    const next = clone(state)
+    Object.assign(next.players[action.seat], {
+      name: action.name,
+      profileId: action.profileId,
+      glyphId: action.glyphId,
+      avatarUrl: action.avatarUrl,
+      chips: Math.max(0, Math.floor(action.chips)),
+      isBot: false,
+    })
     if (next.players.every((player) => player.name)) next.status = 'playing'
     next.revision++
     return next

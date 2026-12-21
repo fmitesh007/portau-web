@@ -25,8 +25,10 @@ create table if not exists public.matchmaking_queue (
   username text not null,
   room_code text not null,
   game_mode text not null default 'standard',
+  bet integer not null default 0,
   created_at timestamptz not null default now()
 );
+alter table public.matchmaking_queue add column if not exists bet integer not null default 0;
 
 alter table public.matchmaking_queue enable row level security;
 drop policy if exists "queue_all_demo" on public.matchmaking_queue;
@@ -53,7 +55,9 @@ alter table public.rooms replica identity full;
 alter table public.rooms add column if not exists is_public boolean not null default false;
 alter table public.rooms add column if not exists game_mode text generated always as (state->>'gameMode') stored;
 alter table public.rooms add column if not exists room_status text generated always as (state->>'status') stored;
-create index if not exists rooms_public_lookup on public.rooms (is_public, game_mode, room_status);
+alter table public.rooms add column if not exists stake integer generated always as (coalesce((state->>'bet')::int, 0)) stored;
+drop index if exists rooms_public_lookup;
+create index rooms_public_lookup on public.rooms (is_public, game_mode, room_status, stake);
 
 drop policy if exists "rooms_delete" on public.rooms;
 create policy "rooms_delete" on public.rooms for delete using (true);

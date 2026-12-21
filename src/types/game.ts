@@ -39,6 +39,7 @@ export interface PlayerIdentity {
   glyphId?: string
   avatarUrl?: string
   isBot?: boolean
+  chips?: number
 }
 
 export interface PlayerState extends PlayerIdentity {
@@ -63,6 +64,8 @@ export interface RoomState {
   code: string
   gameMode: GameMode
   isPublic?: boolean
+  bet: number
+  chipsSettled?: boolean
   players: [PlayerState, PlayerState]
   board: (Card | null)[]
   deck: Card[]
@@ -86,6 +89,7 @@ export type RoomView = Omit<RoomState, 'players'> & { players: [PlayerView, Play
 
 export type GameAction =
   | { type: 'join'; seat: Seat; name: string }
+  | { type: 'joinP2P'; seat: Seat; name: string; profileId?: string; glyphId?: string; avatarUrl?: string; chips: number }
   | { type: 'play'; seat: Seat; cardId: string; slot: number }
   | { type: 'trade'; seat: Seat; cardId: string }
   | { type: 'tradeAll'; seat: Seat }

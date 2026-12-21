@@ -3,15 +3,17 @@ import { applyAction } from './cards'
 import type { GameAction, GameTransport, PlayerIdentity, RoomState } from '../types/game'
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
+const NOT_ENOUGH_CHIPS = "Not enough chips for this room's stake"
 
 type WireMessage =
   | { type: 'state'; state: RoomState }
   | { type: 'action'; action: GameAction }
+  | { type: 'error'; message: string }
 
 const isWireMessage = (value: unknown): value is WireMessage => {
   if (!value || typeof value !== 'object') return false
   const message = value as Record<string, unknown>
-  return message.type === 'state' || message.type === 'action'
+  return message.type === 'state' || message.type === 'action' || (message.type === 'error' && typeof message.message === 'string')
 }
 
 class P2PTransport implements GameTransport {
@@ -86,7 +88,7 @@ class P2PTransport implements GameTransport {
       this.emitState(data.state)
       return
     }
-    if (this.role === 'host') this.dispatch(data.action)
+    if (data.type === 'action' && this.role === 'host') this.dispatch(data.action)
   }
 
   private broadcast(message: WireMessage): void {
@@ -125,27 +127,39 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
   peer.on('connection', (connection) => {
     const identity = (connection.metadata ?? {}) as Partial<PlayerIdentity>
     const current = transport.currentState
+    const reject = (message: string) => {
+      const done = () => {
+        connection.send({ type: 'error', message })
+        connection.close()
+      }
+      if (connection.open) done()
+      else connection.once('open', done)
+    }
     if (!current || current.players[1].name) {
-      connection.close()
+      reject(ROOM_NOT_FOUND)
       return
     }
-    const joined = applyAction(current, { type: 'join', seat: 1, name: identity.name?.trim() || 'TENNO' })
-    const next: RoomState = {
-      ...joined,
-      players: [
-        joined.players[0],
-        {
-          ...joined.players[1],
-          profileId: identity.profileId,
-          glyphId: identity.glyphId,
-          avatarUrl: identity.avatarUrl,
-          isBot: false,
-        },
-      ],
+    const chips = identity.chips ?? current.players[1].chips
+    if (chips < (current.bet ?? 0)) {
+      reject(NOT_ENOUGH_CHIPS)
+      return
+    }
+    const joined = applyAction(current, {
+      type: 'joinP2P',
+      seat: 1,
+      name: identity.name?.trim() || 'TENNO',
+      profileId: identity.profileId,
+      glyphId: identity.glyphId,
+      avatarUrl: identity.avatarUrl,
+      chips,
+    })
+    if (joined === current) {
+      reject(ROOM_NOT_FOUND)
+      return
     }
     const ready = () => {
       transport.attach(connection)
-      transport.setState(next)
+      transport.setState(joined)
     }
     if (connection.open) ready()
     else connection.once('open', ready)
@@ -180,7 +194,12 @@ export async function joinP2P(
       const connection = peer.connect(id, { reliable: true, metadata: identity })
       transport.attach(connection)
       connection.on('data', (data: unknown) => {
-        if (settled || !isWireMessage(data) || data.type !== 'state') return
+        if (settled || !isWireMessage(data)) return
+        if (data.type === 'error') {
+          fail(new Error(data.message))
+          return
+        }
+        if (data.type !== 'state') return
         settled = true
         window.clearTimeout(timer)
         resolve({ transport, state: data.state })

@@ -17,7 +17,7 @@ Build/deploy as a static site (`dist/`) to Vercel, Cloudflare Pages, or Netlify 
 - Works out of the box: local bot matches, local accounts, and PeerJS WebRTC online rooms.
 - Accounts/chips are stored per browser in `localStorage` (`portau.accounts`, `portau.profile.guest`). The local password hash is device-local only, not cloud security.
 - PeerJS WebRTC works best on the same network or simple NATs; strict/corporate NATs may need a TURN server for P2P connections to succeed.
-- Custom Lobby and Quick Match use PeerJS peer IDs (`portau-room-CODE`, `portau-qm-<mode>`). The host is authoritative and broadcasts state.
+- Custom Lobby and Quick Match use PeerJS peer IDs (`portau-room-CODE`, `portau-qm-<mode>-<bet>`). The host is authoritative and broadcasts state.
 
 ## Option B — Cloud mode (Supabase)
 
@@ -41,11 +41,15 @@ Never commit `.env.local`, `.env`, or real keys. `.env.local.example` is the onl
 
 Three modes:
 
-1. **PLAY VS TENNO-AI** — instant local match.
-2. **CUSTOM LOBBY** — **CREATE ROOM** or **JOIN ROOM** with a 4-letter code. Join failures throw exactly `Room not found or already started`; revision conflicts throw exactly `Room changed while joining. Try again.` The waiting room shows the code + **COPY**, the mode badge, both player identities, **LEAVE ROOM**, and **START WITH TENNO-AI**.
-3. **ONLINE QUICK MATCH** — **FIND ONLINE MATCH** shows `SEARCHING FOR OPPONENT...`, an elapsed timer, and an animated radar. **CANCEL SEARCH** cleans up; after 15s, `NO PLAYERS FOUND — PLAY VS TENNO-AI` starts a local match. Quick match uses public waiting rooms plus `matchmaking_queue`; the lower room code is the deterministic host.
+1. **PLAY VS Cephalon Honra** — instant local match.
+2. **CUSTOM LOBBY** — **CREATE ROOM** or **JOIN ROOM** with a 4-letter code. Join failures throw exactly `Room not found or already started`; revision conflicts throw exactly `Room changed while joining. Try again.` The waiting room shows the code + **COPY**, the mode badge, both player identities, **LEAVE ROOM**, and **START WITH Cephalon Honra**.
+3. **ONLINE QUICK MATCH** — **FIND ONLINE MATCH** shows `SEARCHING FOR OPPONENT...`, an elapsed timer, and an animated radar. **CANCEL SEARCH** cleans up; after 15s, `NO PLAYERS FOUND — PLAY VS Cephalon Honra` starts a local match. Quick match uses public waiting rooms plus `matchmaking_queue`; the lower room code is the deterministic host.
 
 The selected game mode persists in `localStorage` under `portau.gamemode` and carries into custom and online rooms.
+
+### Stakes
+
+Set a stake before starting: **CASUAL (0)**, **500**, **1,000**, **5,000**, **10,000**, or a custom number. Stakes must be whole numbers of 0 or more and cannot exceed your chip balance; otherwise the Lobby shows `Not enough chips — watch an ad in the Store or pick a lower stake`. The stake carries into local bot matches, custom rooms, and quick match. Joining a room you cannot cover fails with `Not enough chips for this room's stake`. Quick match pairs by mode **and** stake: P2P uses `portau-qm-<mode>-<bet>` peer IDs, and Cloud filters public rooms and `matchmaking_queue` by `bet`/`stake`. The waiting room and searching radar show `STAKE: ◇ X`.
 
 ## Game modes
 
@@ -69,6 +73,7 @@ The top-right `⚙` button opens **Settings** with `HOW TO PLAY`, `RULES`, `PROF
 ## Chips and market
 
 - Both players start with 100,000 chips. Chip grants use `addChips` actions and sync through the same revision-guarded `rooms.state` path as game moves.
+- When the 13th slot fills, the winner gains the stake and the loser pays it (floored at 0), exactly once per match. Ties leave chips unchanged. Profile chips are saved after settlement and after ad/purchase grants for both Cloud and P2P/Local seats. Rematches require enough chips to cover the same stake.
 - The top-right chips pill opens **TAU MARKET**. Rewarded ads grant +5,000 chips after a 5-second simulated transmission with a 30s placeholder cooldown and 3-claim daily limit.
 - Chip packs are simulated purchases: `// TODO: Integrate Stripe / Warframe-style payment provider` is in `ChipStoreModal.tsx`.
 - `// TODO: Replace with Ezoic Game SDK rewardedBreak()` is in `AdPlaceholderModal.tsx`.

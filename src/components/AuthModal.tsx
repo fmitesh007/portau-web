@@ -70,7 +70,7 @@ export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedde
   }
 
   const body = (
-    <div className={`store-panel auth-panel ${embedded ? 'auth-inline' : 'relative'}`}>
+    <div className={`store-panel auth-panel ${embedded ? 'auth-inline' : 'relative max-h-[90dvh] w-full max-w-md'}`}>
       <header className="store-header">
         <div>
           <p className="store-title">{profile ? 'ACCOUNT' : 'TENNO ID'}</p>
@@ -142,10 +142,10 @@ export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedde
       role="dialog"
       aria-modal="true"
       aria-label="Account"
-      className="store-backdrop"
+      className="store-backdrop fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto p-3 sm:p-6"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.() }}
     >
-      <motion.div initial={{ scale: 0.94, y: 18 }} animate={{ scale: 1, y: 0 }} className="w-full max-w-md">
+      <motion.div initial={{ scale: 0.94, y: 18 }} animate={{ scale: 1, y: 0 }} className="max-h-[90dvh] w-full max-w-md">
         {body}
       </motion.div>
     </motion.div>

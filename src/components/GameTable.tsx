@@ -66,13 +66,13 @@ type PlayerHudProps = {
 
 function PlayerHud({ points, status, active, variant, name, position, glyphId, avatarUrl }: PlayerHudProps) {
   return (
-    <div className={`player-hud absolute left-6 z-20 flex items-center gap-3 ${position}`}>
-      <AvatarFrame variant={variant} className="h-12 w-12" active={active} glyphId={glyphId} avatarUrl={avatarUrl} />
-      <div className="min-w-[110px]">
+    <div className={`player-hud absolute left-3 z-20 flex items-center gap-2 sm:left-6 sm:gap-3 ${position}`}>
+      <AvatarFrame variant={variant} className="h-9 w-9 sm:h-12 sm:w-12" active={active} glyphId={glyphId} avatarUrl={avatarUrl} />
+      <div className="min-w-[72px] sm:min-w-[110px]">
         <p className="hud-label text-white">{points} POINTS</p>
         <p className={`hud-label mt-1 ${active ? 'is-live text-cyan-300' : 'text-white/45'}`}>{status}</p>
       </div>
-      {name && <p className="font-rajdhani text-sm tracking-widest text-white/45">{name}</p>}
+      {name && <p className="font-rajdhani text-[11px] tracking-widest text-white/45 sm:text-sm">{name}</p>}
     </div>
   )
 }
@@ -129,6 +129,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const opponentActive = state.status === 'playing' && state.turn === opponent
   const canAct = myTurn && !uiBlocked
   const chips = state.players[seat].chips ?? STARTING_CHIPS
+  const stake = Math.max(0, Math.floor(state.bet ?? 0))
+  const canRematch = chips >= stake
   const hand = visibleCards(state.players[seat].hand)
   const opponentHand = state.players[opponent].hand
   const playable = playableCards(hand, state.board)
@@ -201,6 +203,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
 
   const rematchVoted = Boolean(state.rematchVotes?.[playerId])
   const requestRematch = () => {
+    if (!canRematch) return showFlash("Not enough chips for this room's stake")
     onAction(isOnline ? { type: 'rematchVote', seat, playerId } : { type: 'rematch' })
   }
 
@@ -277,12 +280,14 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         avatarUrl={state.players[seat].avatarUrl ?? profile?.avatarUrl}
       />
 
-      <div className="relative z-10 mx-auto grid h-full w-full max-w-[177.78vh] grid-rows-[13%_17%_31%_25%_14%] px-[2.5%]">
+      <div className="table-grid-compact relative z-10 mx-auto grid h-full w-full max-w-[177.78vh] grid-rows-[13%_17%_31%_25%_14%] px-[2.5%]">
         {/* Top HUD */}
         <div className="grid grid-cols-3 items-start pt-3">
           <div />
           <div className="flex flex-col items-center gap-1">
             <p className="font-rajdhani text-[11px] tracking-[0.4em] text-cyan-200/70">ROOM {state.code}</p>
+            <p className="font-rajdhani text-[10px] tracking-[0.25em] text-amber-200/70">STAKE: ◇ {stake.toLocaleString()}</p>
+            {stake > 0 && <p className="font-rajdhani text-[10px] tracking-[0.25em] text-cyan-200/70">POT: ◇ {(stake * 2).toLocaleString()}</p>}
             <p className={`font-chakra text-sm font-bold tracking-[0.25em] ${myTurn ? 'text-cyan-200' : 'text-white/40'}`}>
               {state.status === 'waiting' ? 'WAITING FOR RIVAL' : myTurn ? 'YOUR TURN' : 'RIVAL TURN'}
             </p>
@@ -480,15 +485,16 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             exit={{ opacity: 0 }}
             className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 backdrop-blur-sm"
           >
-            <motion.div initial={{ scale: 0.85, y: 20 }} animate={{ scale: 1, y: 0 }} className="panel-frame p-10 text-center">
+            <motion.div initial={{ scale: 0.85, y: 20 }} animate={{ scale: 1, y: 0 }} className="panel-frame p-5 text-center sm:p-10">
               <p className="font-rajdhani text-xs tracking-[0.5em] text-cyan-300/70">MATCH COMPLETE</p>
-              <h2 className={`mt-2 font-chakra text-5xl font-bold tracking-[0.2em] ${state.winner === seat ? 'text-cyan-200' : state.winner === null ? 'text-white' : 'text-red-300'}`}>
+              <h2 className={`mt-2 font-chakra text-3xl font-bold tracking-[0.2em] sm:text-5xl ${state.winner === seat ? 'text-cyan-200' : state.winner === null ? 'text-white' : 'text-red-300'}`}>
                 {state.winner === null ? 'DRAW' : state.winner === seat ? 'VICTORY' : 'DEFEAT'}
               </h2>
               <p className="mt-3 font-rajdhani tracking-widest text-white/60">FINAL SCORE {state.scores[0]} — {state.scores[1]}</p>
+              {!canRematch && <p className="mt-3 font-rajdhani text-sm text-amber-200/80">Not enough chips for this room&apos;s stake</p>}
               <button
                 className="action-button mt-7 w-full"
-                disabled={isOnline && rematchVoted}
+                disabled={(isOnline && rematchVoted) || !canRematch}
                 onClick={requestRematch}
               >
                 {isOnline && rematchVoted ? 'WAITING FOR OPPONENT...' : 'REMATCH (SAME ROOM)'}
@@ -534,9 +540,9 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             exit={{ opacity: 0 }}
             className="absolute inset-0 z-40 flex items-center justify-center bg-black/85 backdrop-blur-sm"
           >
-            <motion.div initial={{ scale: 0.9, y: 16 }} animate={{ scale: 1, y: 0 }} className="panel-frame p-10 text-center">
+            <motion.div initial={{ scale: 0.9, y: 16 }} animate={{ scale: 1, y: 0 }} className="panel-frame p-5 text-center sm:p-10">
               <p className="font-rajdhani text-xs tracking-[0.5em] text-red-300/80">CONNECTION LOST</p>
-              <h2 className="mt-2 font-chakra text-4xl tracking-[0.2em] text-white">OPPONENT DISCONNECTED</h2>
+              <h2 className="mt-2 font-chakra text-2xl tracking-[0.2em] sm:text-4xl text-white">OPPONENT DISCONNECTED</h2>
               <p className="mt-3 font-rajdhani tracking-widest text-white/55">The other Tenno left the match.</p>
               <button className="action-button mt-7" onClick={onLeave}>RETURN TO LOBBY</button>
             </motion.div>
