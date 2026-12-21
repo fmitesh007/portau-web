@@ -29,15 +29,31 @@ export async function deleteRoom(code: string): Promise<void> {
   if (error) throw error
 }
 
+// Best-effort janitorial work; matchmaking must not fail because cleanup failed.
+export async function deleteStalePublicRooms(): Promise<void> {
+  if (!supabase) return
+  const cutoff = new Date(Date.now() - 5 * 60_000).toISOString()
+  const { data, error } = await supabase
+    .from('rooms')
+    .select('code')
+    .eq('is_public', true)
+    .lt('created_at', cutoff)
+  if (error || !data?.length) return
+  await supabase.from('rooms').delete().in('code', data.map((row) => row.code))
+}
+
 // Generated columns from migration 002 keep this query indexable.
 export async function findPublicRoom(gameMode: GameMode, excludeCode?: string): Promise<RoomState | null> {
   if (!supabase) return null
+  void deleteStalePublicRooms()
+  const cutoff = new Date(Date.now() - 5 * 60_000).toISOString()
   let query = supabase
     .from('rooms')
     .select('code,state')
     .eq('is_public', true)
     .eq('game_mode', gameMode)
     .eq('room_status', 'waiting')
+    .gte('created_at', cutoff)
     .order('created_at', { ascending: true })
     .limit(1)
   if (excludeCode) query = query.neq('code', excludeCode)

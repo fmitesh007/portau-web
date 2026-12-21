@@ -33,3 +33,6 @@ create policy "rooms_insert" on public.rooms for insert with check (true);
 
 drop policy if exists "rooms_update" on public.rooms;
 create policy "rooms_update" on public.rooms for update using (true) with check (true);
+
+drop policy if exists "rooms_delete" on public.rooms;
+create policy "rooms_delete" on public.rooms for delete using (true);

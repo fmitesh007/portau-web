@@ -77,7 +77,7 @@ export interface RoomState {
   winner: Seat | null
   revision: number
   scoreEvent: ScoreEvent | null
-  // Keyed by profile id (or `seat-N` for guests); both keys present starts the next round.
+  // Keyed by `<profileId-or-guest>:<seat>`; both keys present starts the next round.
   rematchVotes?: Record<string, boolean>
 }
 
@@ -94,6 +94,14 @@ export type GameAction =
   | { type: 'rematch' }
   | { type: 'rematchVote'; seat: Seat; playerId: string }
 
+export interface GameTransport {
+  dispatch: (action: GameAction) => RoomState | null
+  setState?: (state: RoomState) => void
+  onState: (handler: (state: RoomState) => void) => void
+  onDisconnect: (handler: () => void) => void
+  close: () => void
+}
+
 export type PlayMode = 'local' | 'online'
 
 export interface Session {
@@ -103,4 +111,5 @@ export interface Session {
   name: string
   playerId: string
   baseRevision?: number
+  transport?: GameTransport
 }

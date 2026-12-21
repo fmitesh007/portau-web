@@ -21,6 +21,8 @@ type Props = {
   onProfileChange?: (profile: Profile) => void
   onLogout?: () => void
   isOnline?: boolean
+  transportLabel?: string
+  disconnected?: boolean
 }
 
 type Flash = { text: string; token: number }
@@ -75,7 +77,7 @@ function PlayerHud({ points, status, active, variant, name, position, glyphId, a
   )
 }
 
-export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, profile, onProfileChange, onLogout, isOnline }: Props) {
+export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected }: Props) {
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null)
   const [discardOver, setDiscardOver] = useState(false)
   const [showStore, setShowStore] = useState(false)
@@ -132,8 +134,9 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const playable = playableCards(hand, state.board)
   const fresh = state.drawnThisTurn?.[seat] ?? []
   const tradesLeft = state.draws[seat]
+  const canTrade = state.scores[seat] >= 1 && tradesLeft > 0
   const dragCard = drag ? hand.find((card) => card.id === drag.cardId) : null
-  const discardHighlighted = discardOver && tradesLeft > 0
+  const discardHighlighted = discardOver && canTrade
 
   const openSlots = RANKS.map((_, index) => index).filter((slot) => !state.board[slot])
   const bestOpenSlot = openSlots.reduce<number | null>((best, slot) => {
@@ -167,6 +170,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
 
   const trade = (cardId: string) => {
     if (!canAct) return
+    if (state.scores[seat] < 1) return showFlash('NOT ENOUGH POINTS TO TRADE')
     if (tradesLeft <= 0) return showFlash('NO TRADES REMAINING')
     if (fresh.includes(cardId)) return showFlash('FRESH CARD — CANNOT TRADE THIS TURN')
     onAction({ type: 'trade', seat, cardId })
@@ -223,7 +227,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
       const target = document.elementFromPoint(event.clientX, event.clientY)
       const slot = target?.closest('[data-slot]')
       setDragOverSlot(slot ? Number(slot.getAttribute('data-slot')) : null)
-      setDiscardOver(Boolean(target?.closest('[data-discard-zone]')) && tradesLeft > 0)
+      setDiscardOver(Boolean(target?.closest('[data-discard-zone]')) && canTrade)
     }
 
     const up = (event: PointerEvent) => {
@@ -405,7 +409,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           <div className="flex flex-col items-end gap-1.5">
             <motion.div
               data-discard-zone="true"
-              className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${tradesLeft <= 0 ? 'is-disabled' : ''}`}
+              className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${canTrade ? '' : 'is-disabled'}`}
               animate={{ scale: discardHighlighted ? 1.06 : 1, rotate: -6 }}
               transition={{ type: 'spring', stiffness: 360, damping: 22 }}
             >
@@ -503,6 +507,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             profile={profile}
             onProfileChange={onProfileChange}
             onLogout={onLogout}
+            transportLabel={transportLabel}
           />
         )}
       </AnimatePresence>
@@ -516,6 +521,24 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             onGrant={grantChips}
             onAdClaimed={claimAd}
           />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {disconnected && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 z-40 flex items-center justify-center bg-black/85 backdrop-blur-sm"
+          >
+            <motion.div initial={{ scale: 0.9, y: 16 }} animate={{ scale: 1, y: 0 }} className="panel-frame p-10 text-center">
+              <p className="font-rajdhani text-xs tracking-[0.5em] text-red-300/80">CONNECTION LOST</p>
+              <h2 className="mt-2 font-chakra text-4xl tracking-[0.2em] text-white">OPPONENT DISCONNECTED</h2>
+              <p className="mt-3 font-rajdhani tracking-widest text-white/55">The other Tenno left the match.</p>
+              <button className="action-button mt-7" onClick={onLeave}>RETURN TO LOBBY</button>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
     </main>

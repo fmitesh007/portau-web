@@ -104,11 +104,12 @@ function resetMatch(state: RoomState): RoomState {
     next.avatarUrl = old.avatarUrl
     next.isBot = old.isBot
   }
+  fresh.revision = Math.max(fresh.revision, (state.revision ?? 0) + 1)
   return fresh
 }
 
 function voteKey(state: RoomState, seat: Seat): string {
-  return state.players[seat].profileId ?? `seat-${seat}`
+  return `${state.players[seat].profileId ?? 'guest'}:${seat}`
 }
 
 // 2 when not between two cards, 4 at unequal distances, 7 when centred.
@@ -240,7 +241,7 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
   }
 
   if (action.type === 'trade') {
-    if (state.draws[action.seat] <= 0) return state
+    if (state.scores[action.seat] < 1 || state.draws[action.seat] <= 0) return state
     const fresh = state.drawnThisTurn?.[action.seat] ?? []
     const card = state.players[action.seat].hand.find((item) => item.id === action.cardId && !fresh.includes(item.id))
     if (!card) return state
@@ -279,7 +280,9 @@ export function botAction(state: RoomState): GameAction | null {
   for (const card of playable) {
     const slots = isJoker(card) ? RANKS.map((_, index) => index).filter((slot) => !state.board[slot]) : [rankIndex(card.rank)]
     for (const slot of slots) {
-      const points = scoreForSlot(state.board, slot)
+      const occupant = state.board[slot]
+      const stealing = Boolean(occupant && isJoker(occupant) && !isJoker(card))
+      const points = stealing ? 0 : scoreForSlot(state.board, slot)
       if (!best || points > best.points) best = { cardId: card.id, slot, points }
     }
   }

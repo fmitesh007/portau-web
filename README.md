@@ -1,29 +1,41 @@
 # Portau Web
 
-Browser-based 2-player Warframe-inspired card duel. React 18 + Vite + TypeScript + Tailwind v4 + Framer Motion + Supabase Realtime.
+Browser-based 2-player Warframe-inspired card duel. React 18 + Vite + TypeScript + Tailwind v4 + Framer Motion. It runs in two automatic modes:
 
-## Run
+- **Cloud (Supabase)** when `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are present.
+- **P2P / Local (zero setup)** when those env vars are absent. No env errors, no backend required.
+
+## Option A — Zero-setup deploy (P2P / Local)
 
 ```bash
 npm install
 npm run dev
 ```
 
-With no `.env.local`, the app runs **Local / vs Bot** immediately and keeps a guest profile in `localStorage` (`portau.profile.guest`). For two tabs or devices:
+Build/deploy as a static site (`dist/`) to Vercel, Cloudflare Pages, or Netlify with **no env vars**. Vite produces a pure static bundle.
+
+- Works out of the box: local bot matches, local accounts, and PeerJS WebRTC online rooms.
+- Accounts/chips are stored per browser in `localStorage` (`portau.accounts`, `portau.profile.guest`). The local password hash is device-local only, not cloud security.
+- PeerJS WebRTC works best on the same network or simple NATs; strict/corporate NATs may need a TURN server for P2P connections to succeed.
+- Custom Lobby and Quick Match use PeerJS peer IDs (`portau-room-CODE`, `portau-qm-<mode>`). The host is authoritative and broadcasts state.
+
+## Option B — Cloud mode (Supabase)
 
 1. Copy `.env.local.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
 2. Run `supabase/migrations/001_rooms.sql` and `supabase/migrations/002_accounts_matchmaking.sql` in the Supabase SQL Editor.
-3. In Supabase Storage, confirm the public `avatars` bucket created by migration 002.
-4. Use **Custom Lobby → CREATE ROOM / JOIN ROOM** with a 4-letter code, or **ONLINE QUICK MATCH**.
+3. In Supabase Auth, disable **Confirm email** (Cloud accounts sign up with a synthetic `${username.toLowerCase()}@portau.local` email).
+4. In Supabase Storage, confirm the public `avatars` bucket created by migration 002.
+5. Use **Custom Lobby → CREATE ROOM / JOIN ROOM** with a 4-letter code, or **ONLINE QUICK MATCH**.
 
 Never commit `.env.local`, `.env`, or real keys. `.env.local.example` is the only committed env file.
 
 ## Accounts
 
-- **SIGN IN / PROFILE** opens Supabase Auth. Accounts use a synthetic email `${username.trim().toLowerCase()}@portau.local`.
-- Profiles store `username`, `chips` (default 100,000), `glyph_id`, and `avatar_url`; chips earned in the market or from ads persist to `profiles.chips` and the top-right pill.
-- Guest sessions work offline via `localStorage`. Select one of 8 glyphs under **PROFILE → AVATAR / GLYPH**. Registered users can upload PNG/JPEG/WebP avatars up to 2MB to the public `avatars` bucket; guests keep uploads as local data URLs. **REMOVE UPLOAD** restores the selected glyph.
-- Username, avatar, and glyph render in the Lobby and both in-game HUDs.
+- **SIGN IN / PROFILE** works in both modes. Cloud mode uses Supabase Auth + `profiles`; P2P/Local mode stores registered accounts in browser-local storage.
+- Profiles store `username`, `chips` (default 100,000), `glyph_id`, and `avatar_url`; chips persist on every profile save.
+- Guest sessions work offline via `localStorage`. Select one of 8 glyphs under **PROFILE → AVATAR / GLYPH**.
+- Avatar uploads work in both modes: Cloud uploads to the public `avatars` bucket; Local mode resizes to a 128x128 JPEG data URL (max 150KB after resize) and saves it to the local profile.
+- **REMOVE UPLOAD** restores the selected glyph.
 
 ## Lobby
 

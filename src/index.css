@@ -861,6 +861,17 @@ body {
 .drag-ghost.is-valid-target .drag-ghost-card { filter: drop-shadow(0 0 12px #00e5ff); }
 
 /* Lobby, account, and avatar selection */
+.transport-badge {
+  display: inline-block;
+  margin-top: 0.35rem;
+  border: 1px solid rgba(0, 216, 255, 0.28);
+  padding: 0.1rem 0.5rem;
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 0.58rem;
+  letter-spacing: 0.18em;
+  color: rgba(0, 216, 255, 0.8);
+}
+.transport-badge.is-p2p { border-color: rgba(180, 160, 255, 0.3); color: rgba(190, 175, 255, 0.85); }
 .lobby-account { display: flex; align-items: center; gap: 0.6rem; }
 .lobby-account .ghost-button { padding: 0.4rem 0.7rem; font-size: 0.58rem; }
 .lobby-cards { display: grid; gap: 0.8rem; }

@@ -4,6 +4,7 @@ import {
   addToQueue,
   deleteQueueEntry,
   deleteRoom,
+  deleteStalePublicRooms,
   fetchRoom,
   findPublicRoom,
   insertRoom,
@@ -12,7 +13,9 @@ import {
   subscribeRoom,
   supabaseEnabled,
 } from '../lib/supabase'
-import type { GameMode, Profile, RoomState, Session } from '../types/game'
+import { createP2PHost, joinP2P } from '../lib/p2p'
+import { cloudMode, transportLabel } from '../lib/transport'
+import type { GameMode, GameTransport, Profile, RoomState, Session } from '../types/game'
 import { AvatarFrame } from './AvatarFrame'
 import { AuthModal } from './AuthModal'
 
@@ -26,6 +29,9 @@ type Screen = 'modes' | 'custom' | 'waiting' | 'searching'
 type CustomTab = 'create' | 'join'
 
 const savedMode = (): GameMode => (localStorage.getItem('portau.gamemode') === 'blind_hand' ? 'blind_hand' : 'standard')
+const roomId = (code: string) => `portau-room-${code}`
+const quickId = (mode: GameMode) => `portau-qm-${mode}`
+const ROOM_NOT_FOUND = 'Room not found or already started'
 
 export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const [screen, setScreen] = useState<Screen>('modes')
@@ -44,6 +50,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const queueId = useRef<string | null>(null)
   const started = useRef(false)
   const roomRef = useRef<RoomState | null>(null)
+  const p2pRef = useRef<GameTransport | null>(null)
 
   useEffect(() => { roomRef.current = room }, [room])
 
@@ -53,7 +60,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const queueProfileId = profile && !profile.isGuest ? profile.id : null
   const identity = {
     name: playerName,
-    profileId: queueProfileId ?? undefined,
+    profileId: profile?.id,
     glyphId: profile?.glyphId,
     avatarUrl: profile?.avatarUrl,
   }
@@ -72,22 +79,34 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     onStart({ code: roomCode, seat: 0, mode: 'local', name: playerName, playerId }, fresh)
   }
 
+  const watchHostMatch = (transport: GameTransport) => {
+    transport.onState((incoming) => {
+      if (started.current) return
+      if (incoming.players[1].name && incoming.status === 'playing') {
+        started.current = true
+        onStart({ code: incoming.code, seat: 0, mode: 'online', name: playerName, playerId, transport }, incoming)
+      }
+    })
+  }
+
   const createCustom = async () => {
-    if (!supabaseEnabled) {
-      setError('Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to use a custom room.')
-      return
-    }
     setBusy(true)
     setError('')
     try {
       const roomCode = makeCode()
       const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, STARTING_CHIPS], false)
       fresh.players[0] = { ...fresh.players[0], ...identity }
-      await insertRoom(fresh, false)
       started.current = false
       roomRef.current = fresh
       setRoom(fresh)
       setCopied(false)
+      if (cloudMode) {
+        await insertRoom(fresh, false)
+      } else {
+        const transport = await createP2PHost(roomId(roomCode), fresh)
+        p2pRef.current = transport
+        watchHostMatch(transport)
+      }
       setScreen('waiting')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the room')
@@ -98,11 +117,11 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
 
   const joinExisting = async (rawCode: string): Promise<{ session: Session; room: RoomState }> => {
     const target = rawCode.trim().toUpperCase()
-    if (!/^[A-Z]{4}$/.test(target)) throw new Error('Room not found or already started')
+    if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
     const remote = await fetchRoom(target)
-    if (!remote || remote.status !== 'waiting' || remote.players[1].name) throw new Error('Room not found or already started')
+    if (!remote || remote.status !== 'waiting' || remote.players[1].name) throw new Error(ROOM_NOT_FOUND)
     const joined = applyAction(remote, { type: 'join', seat: 1, name: playerName })
-    if (joined === remote) throw new Error('Room not found or already started')
+    if (joined === remote) throw new Error(ROOM_NOT_FOUND)
     const next: RoomState = {
       ...joined,
       players: [joined.players[0], { ...joined.players[1], ...identity, chips, isBot: false }],
@@ -118,8 +137,17 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     setBusy(true)
     setError('')
     try {
-      const joined = await joinExisting(code)
-      onStart(joined.session, joined.room)
+      const target = code.trim().toUpperCase()
+      if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
+      if (cloudMode) {
+        const joined = await joinExisting(target)
+        onStart(joined.session, joined.room)
+        return
+      }
+      const { transport, state } = await joinP2P(roomId(target), identity)
+      started.current = true
+      p2pRef.current = null
+      onStart({ code: target, seat: 1, mode: 'online', name: playerName, playerId, transport }, state)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not join the room')
     } finally {
@@ -138,7 +166,13 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         ...joined,
         players: [joined.players[0], { ...joined.players[1], isBot: true }],
       }
-      await saveRoom(next, current.revision)
+      if (cloudMode) {
+        await saveRoom(next, current.revision)
+      } else {
+        p2pRef.current?.setState?.(next)
+        p2pRef.current?.close()
+        p2pRef.current = null
+      }
       started.current = true
       unsubscribe.current?.()
       onStart({ code: next.code, seat: 0, mode: 'local', name: playerName, playerId, baseRevision: next.revision }, next)
@@ -150,25 +184,45 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   }
 
   const startQuick = async () => {
-    if (!supabaseEnabled) return
     setBusy(true)
     setError('')
     setElapsed(0)
     started.current = false
     try {
-      const roomCode = makeCode()
-      const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, STARTING_CHIPS], true)
+      if (cloudMode) {
+        if (!supabaseEnabled) return
+        const roomCode = makeCode()
+        const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, STARTING_CHIPS], true)
+        fresh.players[0] = { ...fresh.players[0], ...identity }
+        await insertRoom(fresh, true)
+        queueId.current = await addToQueue({
+          profile_id: queueProfileId,
+          username: playerName,
+          room_code: roomCode,
+          game_mode: gameMode,
+        })
+        roomRef.current = fresh
+        setRoom(fresh)
+        setScreen('searching')
+        return
+      }
+
+      const fresh = createRoom(makeCode(), [playerName, ''], gameMode, [chips, STARTING_CHIPS], true)
       fresh.players[0] = { ...fresh.players[0], ...identity }
-      await insertRoom(fresh, true)
-      queueId.current = await addToQueue({
-        profile_id: queueProfileId,
-        username: playerName,
-        room_code: roomCode,
-        game_mode: gameMode,
-      })
-      roomRef.current = fresh
-      setRoom(fresh)
-      setScreen('searching')
+      try {
+        const transport = await createP2PHost(quickId(gameMode), fresh)
+        p2pRef.current = transport
+        watchHostMatch(transport)
+        roomRef.current = fresh
+        setRoom(fresh)
+        setScreen('searching')
+      } catch {
+        // Shared ID taken: become the joiner instead of reporting a failed search.
+        const { transport, state } = await joinP2P(quickId(gameMode), identity)
+        started.current = true
+        p2pRef.current = transport
+        onStart({ code: state.code, seat: 1, mode: 'online', name: playerName, playerId, transport }, state)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start matchmaking')
     } finally {
@@ -180,12 +234,18 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     started.current = true
     unsubscribe.current?.()
     unsubscribe.current = null
-    try {
-      if (queueId.current) await deleteQueueEntry(queueId.current)
-      else await removeFromQueue(queueProfileId)
-      if (roomRef.current) await deleteRoom(roomRef.current.code)
-    } catch {
-      // Best-effort cleanup: the room is no longer used by this client.
+    if (cloudMode) {
+      try {
+        if (queueId.current) await deleteQueueEntry(queueId.current)
+        else await removeFromQueue(queueProfileId)
+        if (roomRef.current) await deleteRoom(roomRef.current.code)
+        await deleteStalePublicRooms()
+      } catch {
+        // Best-effort cleanup: the room is no longer used by this client.
+      }
+    } else {
+      p2pRef.current?.close()
+      p2pRef.current = null
     }
     queueId.current = null
     roomRef.current = null
@@ -197,8 +257,14 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const leaveWaiting = async () => {
     unsubscribe.current?.()
     unsubscribe.current = null
-    if (roomRef.current) {
-      try { await deleteRoom(roomRef.current.code) } catch { /* ignore cleanup failure */ }
+    if (cloudMode) {
+      if (roomRef.current) {
+        try { await deleteRoom(roomRef.current.code) } catch { /* ignore cleanup failure */ }
+      }
+      void deleteStalePublicRooms()
+    } else {
+      p2pRef.current?.close()
+      p2pRef.current = null
     }
     roomRef.current = null
     setRoom(null)
@@ -219,9 +285,9 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     }).catch(() => setError('Could not copy the room code'))
   }
 
-  // Host/matchmaking listener: transition to the table when seat 1 joins.
+  // Cloud host/matchmaking listener: transition to the table when seat 1 joins.
   useEffect(() => {
-    if (!supabaseEnabled || (screen !== 'waiting' && screen !== 'searching') || !room) return
+    if (!cloudMode || (screen !== 'waiting' && screen !== 'searching') || !room) return
     started.current = false
     const stop = subscribeRoom(room.code, (incoming) => {
       if (started.current) return
@@ -235,9 +301,9 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     return () => { stop(); unsubscribe.current = null }
   }, [screen, room?.code])
 
-  // Deterministic quick-match pairing: the lower room code is the host.
+  // Cloud quick-match pairing: the lower room code is the host.
   useEffect(() => {
-    if (screen !== 'searching' || !room) return
+    if (!cloudMode || screen !== 'searching' || !room) return
     const poll = async () => {
       if (started.current) return
       try {
@@ -265,7 +331,9 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
 
   useEffect(() => () => {
     unsubscribe.current?.()
+    p2pRef.current?.close()
     if (queueId.current) void deleteQueueEntry(queueId.current)
+    if (cloudMode) void deleteStalePublicRooms()
   }, [])
 
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
@@ -280,6 +348,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             <h1 className="font-chakra text-4xl font-bold tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-cyan-500 drop-shadow-[0_0_18px_#00d8ff66] sm:text-5xl">
               PORTAU
             </h1>
+            <p className={`transport-badge ${cloudMode ? '' : 'is-p2p'}`}>{transportLabel}</p>
           </div>
           <div className="lobby-account">
             <AvatarFrame variant="cyan" className="h-10 w-10" glyphId={profile?.glyphId} avatarUrl={profile?.avatarUrl} />
@@ -327,15 +396,11 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
               <span className="lobby-card-copy">Create a private room or join a friend with a 4-letter code.</span>
               <span className="action-button mt-3 w-full">CUSTOM LOBBY</span>
             </button>
-            <button
-              className={`lobby-card ${!supabaseEnabled ? 'is-disabled' : ''}`}
-              disabled={!supabaseEnabled}
-              onClick={() => void startQuick()}
-            >
+            <button className="lobby-card" onClick={() => void startQuick()}>
               <span className="lobby-card-index">03</span>
               <span className="lobby-card-title">ONLINE QUICK MATCH</span>
               <span className="lobby-card-copy">
-                {supabaseEnabled ? 'Paired automatically with the next waiting Tenno.' : 'Supabase env vars missing — online play disabled.'}
+                {cloudMode ? 'Paired automatically with the next waiting Tenno.' : 'Peer-to-peer matchmaking. No setup needed.'}
               </span>
               <span className="action-button mt-3 w-full">FIND ONLINE MATCH</span>
             </button>
@@ -406,7 +471,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
           <div className="mt-6">
             <div className="search-radar" aria-hidden="true"><span /><span /><span /></div>
             <p className="mt-6 font-chakra text-lg tracking-[0.25em] text-cyan-200">SEARCHING FOR OPPONENT...</p>
-            <p className="font-rajdhani text-xs tracking-widest text-white/45">{elapsed}s · MODE: {modeLabel}</p>
+            <p className="font-rajdhani text-xs tracking-widest text-white/45">{elapsed}s · MODE: {modeLabel} · {transportLabel}</p>
             {error && <p className="mt-4 font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <button className="ghost-button" onClick={() => void cancelSearch()}>CANCEL SEARCH</button>

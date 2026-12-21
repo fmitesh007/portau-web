@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { applyAction, botAction, toRoomView } from './lib/cards'
 import { continueAsGuest, loadProfile, saveProfile } from './lib/auth'
-import { fetchRoom, saveRoom, subscribeRoom, supabase } from './lib/supabase'
+import { fetchRoom, saveRoom, subscribeRoom } from './lib/supabase'
+import { cloudMode, transportLabel } from './lib/transport'
 import { GameTable } from './components/GameTable'
 import { Lobby } from './components/Lobby'
 import type { GameAction, Profile, RoomState, Session } from './types/game'
@@ -12,6 +13,7 @@ export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [error, setError] = useState('')
   const [uiBlocked, setUiBlocked] = useState(false)
+  const [disconnected, setDisconnected] = useState(false)
   const roomRef = useRef<RoomState | null>(null)
   const profileRef = useRef<Profile | null>(null)
   const chipsRef = useRef<number | null>(null)
@@ -27,7 +29,17 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (!session || session.mode !== 'online' || !supabase) return
+    if (!session?.transport) return
+    session.transport.onState((incoming) => {
+      if ((roomRef.current?.revision ?? 0) > incoming.revision) return
+      roomRef.current = incoming
+      setRoom(incoming)
+    })
+    session.transport.onDisconnect(() => setDisconnected(true))
+  }, [session])
+
+  useEffect(() => {
+    if (!session || session.mode !== 'online' || !cloudMode || session.transport) return
     return subscribeRoom(session.code, (incoming) => {
       if ((roomRef.current?.revision ?? 0) > incoming.revision) return
       roomRef.current = incoming
@@ -39,11 +51,19 @@ export default function App() {
     async (action: GameAction) => {
       const current = roomRef.current
       if (!current) return
+      if (session?.mode === 'online' && session.transport) {
+        const next = session.transport.dispatch(action)
+        if (next && (roomRef.current?.revision ?? 0) <= next.revision) {
+          roomRef.current = next
+          setRoom(next)
+        }
+        return
+      }
       const next = applyAction(current, action)
       if (next === current) return
       roomRef.current = next
       setRoom(next)
-      if (session?.mode !== 'online' || !supabase) return
+      if (session?.mode !== 'online' || !cloudMode) return
 
       const saved = await saveRoom(next, current.revision)
       if (saved) return
@@ -101,6 +121,7 @@ export default function App() {
 
   const start = (nextSession: Session, initial: RoomState) => {
     setError('')
+    setDisconnected(false)
     // Lobby already created/joined the remote room; App only adopts it here.
     roomRef.current = initial
     setRoom(initial)
@@ -108,11 +129,13 @@ export default function App() {
   }
 
   const leave = () => {
+    session?.transport?.close()
     setSession(null)
     setRoom(null)
     roomRef.current = null
     chipsRef.current = null
     setUiBlocked(false)
+    setDisconnected(false)
     setError('')
   }
 
@@ -144,6 +167,8 @@ export default function App() {
         onProfileChange={(next) => { profileRef.current = next; setProfile(next) }}
         onLogout={() => changeProfile(null)}
         isOnline={session.mode === 'online'}
+        transportLabel={transportLabel}
+        disconnected={disconnected}
       />
       {error && <p className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded bg-red-950/90 px-4 py-2 font-rajdhani text-sm text-red-200">{error}</p>}
     </>

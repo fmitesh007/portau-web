@@ -13,6 +13,7 @@ type Props = {
   profile?: Profile | null
   onProfileChange?: (profile: Profile) => void
   onLogout?: () => void
+  transportLabel?: string
 }
 
 const HOW = [
@@ -46,7 +47,7 @@ const TABS: [Tab, string][] = [
   ['session', 'SESSION'],
 ]
 
-export function SettingsModal({ code, gameMode, onClose, onLeave, profile, onProfileChange, onLogout }: Props) {
+export function SettingsModal({ code, gameMode, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
   const [tab, setTab] = useState<Tab>('how')
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
 
@@ -126,6 +127,12 @@ export function SettingsModal({ code, gameMode, onClose, onLeave, profile, onPro
 
             {tab === 'session' && (
               <section className="settings-session">
+                {transportLabel && (
+                  <div className="settings-row">
+                    <span className="settings-key">TRANSPORT</span>
+                    <span className={`transport-badge ${transportLabel === 'CLOUD ONLINE' ? '' : 'is-p2p'}`}>{transportLabel}</span>
+                  </div>
+                )}
                 <div className="settings-row">
                   <span className="settings-key">ROOM CODE</span>
                   <span className="settings-value">{code}</span>

@@ -55,6 +55,9 @@ alter table public.rooms add column if not exists game_mode text generated alway
 alter table public.rooms add column if not exists room_status text generated always as (state->>'status') stored;
 create index if not exists rooms_public_lookup on public.rooms (is_public, game_mode, room_status);
 
+drop policy if exists "rooms_delete" on public.rooms;
+create policy "rooms_delete" on public.rooms for delete using (true);
+
 -- Public read so avatars render for every player.
 insert into storage.buckets (id, name, public)
 values ('avatars', 'avatars', true)
