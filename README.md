@@ -41,15 +41,15 @@ Never commit `.env.local`, `.env`, or real keys. `.env.local.example` is the onl
 
 Three modes:
 
-1. **PLAY VS Cephalon Honra** — instant local match.
-2. **CUSTOM LOBBY** — **CREATE ROOM** or **JOIN ROOM** with a 4-letter code. Join failures throw exactly `Room not found or already started`; revision conflicts throw exactly `Room changed while joining. Try again.` The waiting room shows the code + **COPY**, the mode badge, both player identities, **LEAVE ROOM**, and **START WITH Cephalon Honra**.
-3. **ONLINE QUICK MATCH** — **FIND ONLINE MATCH** shows `SEARCHING FOR OPPONENT...`, an elapsed timer, and an animated radar. **CANCEL SEARCH** cleans up; after 15s, `NO PLAYERS FOUND — PLAY VS Cephalon Honra` starts a local match. Quick match uses public waiting rooms plus `matchmaking_queue`; the lower room code is the deterministic host.
+1. **PLAY VS CEPHALON HONRA** — instant local match.
+2. **CUSTOM LOBBY** — **CREATE ROOM** or **JOIN ROOM** with a 4-letter code. Join failures throw exactly `Room not found or already started`; revision conflicts throw exactly `Room changed while joining. Try again.` The waiting room shows the code + **COPY**, the mode badge, both player identities, **LEAVE ROOM**, and **START WITH CEPHALON HONRA**.
+3. **ONLINE QUICK MATCH** — **FIND ONLINE MATCH** shows `SEARCHING FOR OPPONENT...`, an elapsed timer, and an animated radar. **CANCEL SEARCH** cleans up; after 15s, `NO PLAYERS FOUND — PLAY VS CEPHALON HONRA` starts a local match. Quick match uses public waiting rooms plus `matchmaking_queue`; the lower room code is the deterministic host.
 
-The selected game mode persists in `localStorage` under `portau.gamemode` and carries into custom and online rooms.
+The selected game mode persists in `localStorage` under `portau.gamemode` and carries into custom and online rooms. Narrow portrait phones are asked to rotate; landscape phones use the same desktop layout as larger screens.
 
 ### Stakes
 
-Set a stake before starting: **CASUAL (0)**, **500**, **1,000**, **5,000**, **10,000**, or a custom number. Stakes must be whole numbers of 0 or more and cannot exceed your chip balance; otherwise the Lobby shows `Not enough chips — watch an ad in the Store or pick a lower stake`. The stake carries into local bot matches, custom rooms, and quick match. Joining a room you cannot cover fails with `Not enough chips for this room's stake`. Quick match pairs by mode **and** stake: P2P uses `portau-qm-<mode>-<bet>` peer IDs, and Cloud filters public rooms and `matchmaking_queue` by `bet`/`stake`. The waiting room and searching radar show `STAKE: ◇ X`.
+Starting a bot match, creating a custom room, or quick match first opens the **MATCH WAGER** modal. Pick **CASUAL (0)**, **500**, **1,000**, **5,000**, **10,000**, or a custom number, then **CANCEL** or **CONFIRM & CONTINUE** (labelled `START MATCH`, `CREATE ROOM`, or `SEARCH MATCH`). Values above your balance clamp to `MAX: ◇ {chips}` and unaffordable presets are disabled. Joining an existing custom room skips the modal and keeps that room's stake. `clampBet(bet, chips)` and `reconcileBet(prefA, chipsA, prefB, chipsB)` apply on every join path: matching preferences stand, disagreements pick one at random, and the result is capped by both balances. Quick match pairs by mode **and** stake: P2P uses `portau-qm-<mode>-<bet>` peer IDs, and Cloud filters public rooms and `matchmaking_queue` by `bet`/`stake`. The waiting room and searching radar show `STAKE: ◇ X`.
 
 ## Game modes
 

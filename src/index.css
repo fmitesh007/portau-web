@@ -667,6 +667,15 @@ body {
   scrollbar-width: thin;
   scrollbar-color: rgba(0, 216, 255, 0.35) transparent;
 }
+.store-footer {
+  position: relative;
+  display: flex;
+  gap: 0.6rem;
+  padding: 1rem 1.4rem;
+  border-top: 1px solid rgba(0, 216, 255, 0.22);
+  background: rgba(0, 0, 0, 0.25);
+}
+.store-footer > button { flex: 1; }
 .store-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
@@ -1044,6 +1053,7 @@ body {
   background: rgba(0, 130, 155, 0.25);
   color: #bff7ff;
 }
+.stake-preset:disabled { opacity: 0.35; cursor: not-allowed; }
 .lobby-stake-value {
   font-family: var(--font-rajdhani);
   font-size: 0.8rem;
@@ -1091,7 +1101,33 @@ body {
 .auth-profile-row { display: flex; align-items: center; gap: 0.9rem; }
 .auth-inline { border-color: rgba(0, 216, 255, 0.3); }
 
-@media (max-width: 900px) {
+/* Narrow portrait phones must rotate; landscape keeps the desktop layout. */
+.rotate-gate { display: none; }
+@keyframes rotate-gate-tilt { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(90deg); } }
+@media (max-width: 900px) and (orientation: portrait) {
+  .rotate-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    background: radial-gradient(circle at 50% 30%, #0b2630, #020407 70%);
+    text-align: center;
+  }
+  .rotate-gate-inner { display: grid; justify-items: center; gap: 0.3rem; }
+  .rotate-gate-icon {
+    width: 64px;
+    height: 64px;
+    margin-bottom: 1rem;
+    color: #00d8ff;
+    filter: drop-shadow(0 0 12px rgba(0, 216, 255, 0.6));
+    animation: rotate-gate-tilt 2s ease-in-out infinite;
+  }
+}
+
+@media (max-width: 900px) and (orientation: portrait) {
   .lobby-cards { grid-template-columns: 1fr; }
   .glyph-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lobby-account { flex-direction: column; gap: 0.3rem; }
@@ -1105,7 +1141,7 @@ body {
 }
 
 
-@media (max-width: 900px) {
+@media (max-width: 900px) and (orientation: portrait) {
   .store-backdrop { padding: 0.75rem; }
 }
 

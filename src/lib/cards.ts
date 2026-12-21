@@ -6,6 +6,19 @@ export const SUITS: Suit[] = ['sun', 'moon', 'bloom', 'core']
 export const STARTING_CHIPS = 100_000
 export const MATCH_TRADE_LIMIT = 4
 
+export const clampBet = (bet: number, chips: number): number => Math.max(0, Math.min(Math.floor(bet) || 0, chips))
+
+// Both players' preferred stakes must agree; randomise a disagreement, then clamp to what both can cover.
+export function reconcileBet(prefA: number, chipsA: number, prefB: number, chipsB: number): number {
+  const maxAffordable = Math.max(0, Math.min(Math.floor(chipsA), Math.floor(chipsB)))
+  const a = Math.max(0, Math.min(Math.floor(prefA) || 0, maxAffordable))
+  const b = Math.max(0, Math.min(Math.floor(prefB) || 0, maxAffordable))
+  if (a === b) return a
+  const choices = [a, b]
+  const picked = choices[Math.floor(Math.random() * choices.length)]
+  return Math.max(0, Math.min(picked, maxAffordable))
+}
+
 export const rankIndex = (rank: Card['rank']): number => (rank === 'JOKER' ? -1 : RANKS.indexOf(rank))
 export const isHiddenCard = (card: CardView): card is HiddenCard => card.hidden === true
 export const isJoker = (card: CardView): boolean => !isHiddenCard(card) && (card.joker === true || card.rank === 'JOKER')
@@ -208,8 +221,11 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
   }
 
   if (action.type === 'joinP2P') {
-    if (state.players[action.seat].name || action.chips < bet) return state
+    const host = state.players[(1 - action.seat) as Seat]
+    const agreed = clampBet(action.bet ?? bet, Math.min(action.chips, host.chips))
+    if (state.players[action.seat].name || action.chips < agreed) return state
     const next = clone(state)
+    next.bet = agreed
     Object.assign(next.players[action.seat], {
       name: action.name,
       profileId: action.profileId,

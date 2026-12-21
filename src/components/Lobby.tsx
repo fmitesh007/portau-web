@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { applyAction, createRoom, makeCode, STARTING_CHIPS } from '../lib/cards'
+import { applyAction, createRoom, makeCode, reconcileBet, STARTING_CHIPS } from '../lib/cards'
 import {
   addToQueue,
   deleteQueueEntry,
@@ -18,6 +18,7 @@ import { cloudMode, transportLabel } from '../lib/transport'
 import type { GameMode, GameTransport, Profile, RoomState, Session } from '../types/game'
 import { AvatarFrame } from './AvatarFrame'
 import { AuthModal } from './AuthModal'
+import { StakeModal } from './StakeModal'
 
 type Props = {
   profile: Profile | null
@@ -33,13 +34,7 @@ const roomId = (code: string) => `portau-room-${code}`
 const quickId = (mode: GameMode, bet: number) => `portau-qm-${mode}-${bet}`
 const ROOM_NOT_FOUND = 'Room not found or already started'
 const NOT_ENOUGH_CHIPS = "Not enough chips for this room's stake"
-const STAKE_PRESETS = [
-  { label: 'CASUAL (0)', value: 0 },
-  { label: '500', value: 500 },
-  { label: '1,000', value: 1000 },
-  { label: '5,000', value: 5000 },
-  { label: '10,000', value: 10000 },
-]
+type WagerKind = 'bot' | 'custom' | 'quick'
 
 export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const [screen, setScreen] = useState<Screen>('modes')
@@ -47,7 +42,8 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const [gameMode, setGameMode] = useState<GameMode>(savedMode)
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
-  const [customStake, setCustomStake] = useState('0')
+  const [bet, setBet] = useState(0)
+  const [wager, setWager] = useState<WagerKind | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
@@ -66,15 +62,6 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const playerName = (profile?.username || name.trim() || 'TENNO').trim()
   const playerId = profile?.id ?? `guest-${playerName.toLowerCase()}`
   const chips = profile?.chips ?? STARTING_CHIPS
-  const rawStake = customStake.trim() === '' ? 0 : Number(customStake)
-  const betValid = Number.isInteger(rawStake) && rawStake >= 0
-  const bet = betValid ? rawStake : 0
-  const stakeWarning = !betValid
-    ? 'Stake must be a whole number of 0 or more'
-    : bet > chips
-      ? 'Not enough chips — watch an ad in the Store or pick a lower stake'
-      : ''
-  const stakeReady = betValid && bet <= chips
   const queueProfileId = profile && !profile.isGuest ? profile.id : null
   const identity = {
     name: playerName,
@@ -89,10 +76,9 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     localStorage.setItem('portau.gamemode', next)
   }
 
-  const startLocal = () => {
-    if (!stakeReady) return
+  const startLocal = (amount: number) => {
     const roomCode = makeCode()
-    const fresh = createRoom(roomCode, [playerName, 'Cephalon Honra'], gameMode, [chips, Math.max(STARTING_CHIPS, bet)], false, bet)
+    const fresh = createRoom(roomCode, [playerName, 'CEPHALON HONRA'], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], false, amount)
     fresh.players[0] = { ...fresh.players[0], ...identity, isBot: false }
     fresh.players[1] = { ...fresh.players[1], isBot: true }
     setError('')
@@ -109,13 +95,12 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     })
   }
 
-  const createCustom = async () => {
-    if (!stakeReady) return
+  const createCustom = async (amount: number) => {
     setBusy(true)
     setError('')
     try {
       const roomCode = makeCode()
-      const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, bet)], false, bet)
+      const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], false, amount)
       fresh.players[0] = { ...fresh.players[0], ...identity }
       started.current = false
       roomRef.current = fresh
@@ -136,13 +121,13 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     }
   }
 
-  const joinExisting = async (rawCode: string): Promise<{ session: Session; room: RoomState }> => {
+  const joinExisting = async (rawCode: string, preferredBet?: number): Promise<{ session: Session; room: RoomState }> => {
     const target = rawCode.trim().toUpperCase()
     if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
     const remote = await fetchRoom(target)
     if (!remote || remote.status !== 'waiting' || remote.players[1].name) throw new Error(ROOM_NOT_FOUND)
-    if (chips < (remote.bet ?? 0)) throw new Error(NOT_ENOUGH_CHIPS)
-    const joined = applyAction(remote, { type: 'joinP2P', seat: 1, ...identity, chips })
+    const agreed = reconcileBet(remote.bet, remote.players[0].chips, preferredBet ?? remote.bet, chips)
+    const joined = applyAction(remote, { type: 'joinP2P', seat: 1, ...identity, chips, bet: agreed })
     if (joined === remote) throw new Error(ROOM_NOT_FOUND)
     if (!(await saveRoom(joined, remote.revision))) throw new Error('Room changed while joining. Try again.')
     return {
@@ -180,7 +165,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     setBusy(true)
     setError('')
     try {
-      const joined = applyAction(current, { type: 'join', seat: 1, name: 'Cephalon Honra' })
+      const joined = applyAction(current, { type: 'join', seat: 1, name: 'CEPHALON HONRA' })
       const next: RoomState = {
         ...joined,
         players: [joined.players[0], { ...joined.players[1], isBot: true }],
@@ -202,8 +187,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     }
   }
 
-  const startQuick = async () => {
-    if (!stakeReady) return
+  const startQuick = async (amount: number) => {
     setBusy(true)
     setError('')
     setElapsed(0)
@@ -212,7 +196,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
       if (cloudMode) {
         if (!supabaseEnabled) return
         const roomCode = makeCode()
-        const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, bet)], true, bet)
+        const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], true, amount)
         fresh.players[0] = { ...fresh.players[0], ...identity }
         await insertRoom(fresh, true)
         queueId.current = await addToQueue({
@@ -220,7 +204,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
           username: playerName,
           room_code: roomCode,
           game_mode: gameMode,
-          bet,
+          bet: amount,
         })
         roomRef.current = fresh
         setRoom(fresh)
@@ -228,10 +212,10 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         return
       }
 
-      const fresh = createRoom(makeCode(), [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, bet)], true, bet)
+      const fresh = createRoom(makeCode(), [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], true, amount)
       fresh.players[0] = { ...fresh.players[0], ...identity }
       try {
-        const transport = await createP2PHost(quickId(gameMode, bet), fresh)
+        const transport = await createP2PHost(quickId(gameMode, amount), fresh)
         p2pRef.current = transport
         watchHostMatch(transport)
         roomRef.current = fresh
@@ -239,7 +223,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         setScreen('searching')
       } catch {
         // Shared ID taken: become the joiner instead of reporting a failed search.
-        const { transport, state } = await joinP2P(quickId(gameMode, bet), identity)
+        const { transport, state } = await joinP2P(quickId(gameMode, amount), { ...identity, preferredBet: amount })
         started.current = true
         p2pRef.current = transport
         onStart({ code: state.code, seat: 1, mode: 'online', name: playerName, playerId, transport }, state)
@@ -295,7 +279,15 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
 
   const fallbackToBot = async () => {
     await cancelSearch()
-    startLocal()
+    startLocal(bet)
+  }
+
+  const confirmWager = (amount: number) => {
+    setBet(amount)
+    setWager(null)
+    if (wager === 'bot') startLocal(amount)
+    else if (wager === 'custom') void createCustom(amount)
+    else if (wager === 'quick') void startQuick(amount)
   }
 
   const copyCode = () => {
@@ -331,7 +323,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         const found = await findPublicRoom(gameMode, bet, room.code)
         if (found && found.code < room.code && !found.players[1].name) {
           started.current = true
-          const joined = await joinExisting(found.code)
+          const joined = await joinExisting(found.code, bet)
           onStart(joined.session, joined.room)
         }
       } catch {
@@ -397,45 +389,16 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
               ))}
             </div>
             {modeBadge}
-            <div className="lobby-stake">
-              <span className="field-label">STAKE</span>
-              <div className="stake-presets" aria-label="Stake presets">
-                {STAKE_PRESETS.map(({ label, value }) => (
-                  <button
-                    key={value}
-                    className={`stake-preset ${bet === value ? 'is-active' : ''}`}
-                    onClick={() => setCustomStake(String(value))}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <label className="block">
-                <span className="field-label">CUSTOM STAKE</span>
-                <input
-                  className="field-input"
-                  type="number"
-                  min="0"
-                  step="1"
-                  inputMode="numeric"
-                  value={customStake}
-                  onChange={(event) => setCustomStake(event.target.value)}
-                  placeholder="Custom chips"
-                />
-              </label>
-              <p className="lobby-stake-value">STAKE: ◇ {bet.toLocaleString()}</p>
-              {stakeWarning && <p className="lobby-stake-warning" role="alert">{stakeWarning}</p>}
-            </div>
           </>
         )}
 
         {screen === 'modes' && (
           <div className="lobby-cards mt-6">
-            <button className="lobby-card" disabled={!stakeReady} onClick={startLocal}>
+            <button className="lobby-card" onClick={() => setWager('bot')}>
               <span className="lobby-card-index">01</span>
-              <span className="lobby-card-title">PLAY VS Cephalon Honra</span>
+              <span className="lobby-card-title">PLAY VS CEPHALON HONRA</span>
               <span className="lobby-card-copy">Instant local match. No room code needed.</span>
-              <span className="action-button mt-3 w-full">PLAY VS Cephalon Honra</span>
+              <span className="action-button mt-3 w-full">PLAY VS CEPHALON HONRA</span>
             </button>
             <button
               className="lobby-card"
@@ -446,7 +409,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
               <span className="lobby-card-copy">Create a private room or join a friend with a 4-letter code.</span>
               <span className="action-button mt-3 w-full">CUSTOM LOBBY</span>
             </button>
-            <button className="lobby-card" disabled={!stakeReady} onClick={() => void startQuick()}>
+            <button className="lobby-card" onClick={() => setWager('quick')}>
               <span className="lobby-card-index">03</span>
               <span className="lobby-card-title">ONLINE QUICK MATCH</span>
               <span className="lobby-card-copy">
@@ -478,7 +441,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
               )}
               {error && <p className="font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
               {customTab === 'create' ? (
-                <button className="action-button w-full" disabled={busy || !stakeReady} onClick={() => void createCustom()}>CREATE CUSTOM ROOM</button>
+                <button className="action-button w-full" disabled={busy} onClick={() => setWager('custom')}>CREATE CUSTOM ROOM</button>
               ) : (
                 <button className="action-button w-full" disabled={busy} onClick={() => void joinCustom()}>JOIN ROOM</button>
               )}
@@ -512,7 +475,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             </div>
             {error && <p className="mt-4 font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <button className="action-button" disabled={busy} onClick={() => void startWithBot()}>START WITH Cephalon Honra</button>
+              <button className="action-button" disabled={busy} onClick={() => void startWithBot()}>START WITH CEPHALON HONRA</button>
               <button className="ghost-button" onClick={() => void leaveWaiting()}>LEAVE ROOM</button>
             </div>
           </div>
@@ -527,7 +490,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <button className="ghost-button" onClick={() => void cancelSearch()}>CANCEL SEARCH</button>
               {elapsed >= 15 && (
-                <button className="action-button" onClick={() => void fallbackToBot()}>NO PLAYERS FOUND — PLAY VS Cephalon Honra</button>
+                <button className="action-button" onClick={() => void fallbackToBot()}>NO PLAYERS FOUND — PLAY VS CEPHALON HONRA</button>
               )}
             </div>
           </div>
@@ -540,6 +503,15 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
           Unofficial fan-made project. Not affiliated with, endorsed by, or associated with Digital Extremes Ltd. or Warframe. Warframe is a trademark of Digital Extremes Ltd.
         </p>
       </div>
+
+      {wager && (
+        <StakeModal
+          chips={chips}
+          confirmLabel={wager === 'bot' ? 'START MATCH' : wager === 'custom' ? 'CREATE ROOM' : 'SEARCH MATCH'}
+          onClose={() => setWager(null)}
+          onConfirm={confirmWager}
+        />
+      )}
 
       {showAuth && (
         <AuthModal

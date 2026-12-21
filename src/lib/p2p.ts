@@ -1,9 +1,8 @@
 import { Peer, type DataConnection } from 'peerjs'
-import { applyAction } from './cards'
+import { applyAction, reconcileBet } from './cards'
 import type { GameAction, GameTransport, PlayerIdentity, RoomState } from '../types/game'
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
-const NOT_ENOUGH_CHIPS = "Not enough chips for this room's stake"
 
 type WireMessage =
   | { type: 'state'; state: RoomState }
@@ -140,10 +139,7 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
       return
     }
     const chips = identity.chips ?? current.players[1].chips
-    if (chips < (current.bet ?? 0)) {
-      reject(NOT_ENOUGH_CHIPS)
-      return
-    }
+    const bet = reconcileBet(current.bet, current.players[0].chips, identity.preferredBet ?? current.bet, chips)
     const joined = applyAction(current, {
       type: 'joinP2P',
       seat: 1,
@@ -152,6 +148,7 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
       glyphId: identity.glyphId,
       avatarUrl: identity.avatarUrl,
       chips,
+      bet,
     })
     if (joined === current) {
       reject(ROOM_NOT_FOUND)
