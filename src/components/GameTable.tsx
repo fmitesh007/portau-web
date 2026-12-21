@@ -405,15 +405,19 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         </div>
 
         {/* Bottom HUD */}
-        <div className="flex items-end justify-end gap-4 pb-3">
-          <div className="flex flex-col items-end gap-1.5">
+        <div className="flex items-end justify-end pb-3">
+          <div className="trade-cluster">
             <motion.div
               data-discard-zone="true"
               className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${canTrade ? '' : 'is-disabled'}`}
-              animate={{ scale: discardHighlighted ? 1.06 : 1, rotate: -6 }}
+              animate={{ scale: discardHighlighted ? 1.06 : 1, rotate: -5 }}
               transition={{ type: 'spring', stiffness: 360, damping: 22 }}
             >
-              <span className="font-chakra text-[11px] font-semibold tracking-[0.14em] text-white/80">DRAG HERE TO DISCARD AND DRAW</span>
+              <span className="discard-plaque-text">
+                <span>DRAG HERE TO</span>
+                <span>DISCARD AND</span>
+                <span>DRAW</span>
+              </span>
               <AnimatePresence>
                 {discardBurst && (
                   <motion.span
@@ -428,14 +432,14 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               </AnimatePresence>
             </motion.div>
             <button
-              className={`action-button min-w-[13rem] ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
+              className={`action-button trade-all-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
               disabled={!canAct || playable.length > 0}
               onClick={tradeAll}
             >
-              TRADE ALL & END TURN
+              TRADE ALL &amp; END TURN
             </button>
             {playable.length > 0 && <p className="action-caption">Requires no playable cards</p>}
-            <p className="font-rajdhani text-xs tracking-widest text-cyan-200/70">Remaining trades: {tradesLeft}</p>
+            <p className="remaining-trades">Remaining trades: {tradesLeft}</p>
             <button
               className={`pass-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
               disabled={!canAct || playable.length > 0}

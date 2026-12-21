@@ -485,6 +485,9 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         <p className="mt-6 font-rajdhani text-[11px] leading-relaxed tracking-wider text-white/35">
           Drag a card onto its matching rank to score. Trade to chase a better hand. Highest score when all 13 slots fill wins.
         </p>
+        <p className="lobby-disclaimer">
+          Unofficial fan-made project. Not affiliated with, endorsed by, or associated with Digital Extremes Ltd. or Warframe. Warframe is a trademark of Digital Extremes Ltd.
+        </p>
       </div>
 
       {showAuth && (

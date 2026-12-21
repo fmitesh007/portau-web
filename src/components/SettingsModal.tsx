@@ -144,6 +144,12 @@ export function SettingsModal({ code, gameMode, onClose, onLeave, profile, onPro
                 {gameMode === 'blind_hand' && (
                   <p className="settings-hint">Opponent cards stay face-down until played. Rank and suit never enter the DOM.</p>
                 )}
+                <div className="settings-disclaimer">
+                  <p className="settings-key">DISCLAIMER</p>
+                  <p className="settings-disclaimer-text">
+                    Unofficial fan-made project. Not affiliated with, endorsed by, or associated with Digital Extremes Ltd. or Warframe. Warframe is a trademark of Digital Extremes Ltd.
+                  </p>
+                </div>
                 <button className="store-button settings-leave" onClick={onLeave}>LEAVE ROOM</button>
               </section>
             )}

@@ -80,3 +80,7 @@ The top-right `⚙` button opens **Settings** with `HOW TO PLAY`, `RULES`, `PROF
 - RLS policies are open for demo use; tighten them before exposing the project publicly.
 - Blind-hand redaction is client-side prototype masking. Move it to a Supabase RPC/Edge Function before public competitive play.
 - `npm run build` passes TypeScript with zero errors; Vite reports only a chunk-size warning.
+
+## Disclaimer
+
+Unofficial fan-made project. Not affiliated with, endorsed by, or associated with Digital Extremes Ltd. or Warframe. Warframe and related names/assets are trademarks of Digital Extremes Ltd. This project uses original/inspired geometric UI only and no official Warframe logos or copyrighted game assets.

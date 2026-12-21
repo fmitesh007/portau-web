@@ -64,13 +64,12 @@ export function Card({ card, onPointerDown, onClick, selected, small, interactiv
       </div>
       <div className="absolute inset-0 flex items-center justify-center">
         {joker ? (
-          <div className={`joker-emblem flex flex-col items-center ${tone}`}>
-            <svg viewBox="0 0 60 60" className={small ? 'h-8 w-8' : 'h-10 w-10'} fill="none" aria-hidden="true">
-              <path d="M30 3 52 30 30 57 8 30Z" stroke="#00d8ff" strokeWidth="2.4" />
-              <path d="M30 11 44 30 30 49 16 30Z" stroke="#ffbe5c" strokeWidth="1.3" opacity="0.9" />
+          <div className={`joker-emblem flex items-center justify-center ${tone}`}>
+            <svg viewBox="0 0 60 60" className={small ? 'h-9 w-9' : 'h-11 w-11'} fill="none" aria-hidden="true">
+              <path d="M30 3 52 30 30 57 8 30Z" stroke="#00d8ff" strokeWidth="2.2" />
+              <path d="M30 11 44 30 30 49 16 30Z" stroke="#ffbe5c" strokeWidth="1.2" opacity="0.9" />
               <path d="m30 18 3.6 7.3 8 1.2-5.8 5.7 1.4 8-7.2-3.8-7.2 3.8 1.4-8-5.8-5.7 8-1.2Z" fill="#ffbe5c" />
             </svg>
-            <span className={`joker-micro ${small ? 'text-[7px]' : 'text-[9px]'}`}>JOKER</span>
           </div>
         ) : (
           <SuitIcon suit={suit} className={`${small ? 'h-11 w-11' : 'h-[58px] w-[58px]'} ${tone} drop-shadow-[0_1px_0_rgba(255,255,255,0.5)]`} />
