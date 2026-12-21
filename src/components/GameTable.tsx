@@ -405,49 +405,47 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         </div>
 
         {/* Bottom HUD */}
-        <div className="flex items-end justify-end pb-3">
-          <div className="trade-cluster">
-            <motion.div
-              data-discard-zone="true"
-              className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${canTrade ? '' : 'is-disabled'}`}
-              animate={{ scale: discardHighlighted ? 1.06 : 1, rotate: -5 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 22 }}
-            >
-              <span className="discard-plaque-text">
-                <span>DRAG HERE TO</span>
-                <span>DISCARD AND</span>
-                <span>DRAW</span>
-              </span>
-              <AnimatePresence>
-                {discardBurst && (
-                  <motion.span
-                    key={discardBurst}
-                    className="discard-burst"
-                    initial={{ opacity: 1, scale: 0.3 }}
-                    animate={{ opacity: 0, scale: 2.2 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.6 }}
-                  />
-                )}
-              </AnimatePresence>
-            </motion.div>
-            <button
-              className={`action-button trade-all-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
-              disabled={!canAct || playable.length > 0}
-              onClick={tradeAll}
-            >
-              TRADE ALL &amp; END TURN
-            </button>
-            {playable.length > 0 && <p className="action-caption">Requires no playable cards</p>}
-            <p className="remaining-trades">Remaining trades: {tradesLeft}</p>
-            <button
-              className={`pass-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
-              disabled={!canAct || playable.length > 0}
-              onClick={() => onAction({ type: 'pass', seat })}
-            >
-              PASS TURN
-            </button>
-          </div>
+        <div className="trade-cluster">
+          <motion.div
+            data-discard-zone="true"
+            className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${canTrade ? '' : 'is-disabled'}`}
+            animate={{ scale: discardHighlighted ? 1.05 : 1, rotate: -6 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+          >
+            <span className="discard-plaque-text">
+              <span>DRAG HERE TO</span>
+              <span>DISCARD AND</span>
+              <span>DRAW</span>
+            </span>
+            <AnimatePresence>
+              {discardBurst && (
+                <motion.span
+                  key={discardBurst}
+                  className="discard-burst"
+                  initial={{ opacity: 1, scale: 0.3 }}
+                  animate={{ opacity: 0, scale: 2.2 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.6 }}
+                />
+              )}
+            </AnimatePresence>
+          </motion.div>
+          <button
+            className={`action-button trade-all-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
+            disabled={!canAct || playable.length > 0}
+            onClick={tradeAll}
+          >
+            TRADE ALL {'&'} END TURN
+          </button>
+          {playable.length > 0 && <p className="action-caption">Requires no playable cards</p>}
+          <p className="remaining-trades">Remaining trades: {tradesLeft}</p>
+          <button
+            className={`pass-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
+            disabled={!canAct || playable.length > 0}
+            onClick={() => onAction({ type: 'pass', seat })}
+          >
+            PASS TURN
+          </button>
         </div>
       </div>
 
