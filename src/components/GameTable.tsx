@@ -140,7 +140,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const playable = playableCards(hand, state.board)
   const fresh = state.drawnThisTurn?.[seat] ?? []
   const tradesLeft = state.tradesLeft?.[seat] ?? TRADES_PER_TURN
-  const canTrade = state.scores[seat] >= 1 && tradesLeft > 0
+  const canTrade = myTurn && state.scores[seat] >= 1 && tradesLeft > 0
+  const isUntradable = (cardId: string) => !canTrade || fresh.includes(cardId)
   const canTradeCard = (cardId: string) => canTrade && !fresh.includes(cardId)
   const dragCard = drag ? hand.find((card) => card.id === drag.cardId) : null
   const discardHighlighted = discardOver && canTrade
@@ -179,7 +180,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     if (!canAct) return
     if (state.scores[seat] < 1) return showFlash('Need 1 point')
     if (tradesLeft <= 0) return showFlash('No trades left')
-    if (fresh.includes(cardId)) return showFlash('Cannot trade freshly drawn card this turn')
+    if (fresh.includes(cardId)) return showFlash('Fresh card cannot be traded this turn')
     onAction({ type: 'trade', seat, cardId })
     setSelectedJoker(null)
     setDiscardBurst(Date.now() + Math.random())
@@ -418,7 +419,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
                   key={card.id}
                   layout
                   initial={{ opacity: 0, x: 0, y: 140, scale: 0.4, rotate: 0 }}
-                  animate={{ opacity: 1, x: 0, y: 0, scale: 1, rotate: fanAngle(index, hand.length) }}
+                  animate={{ opacity: 1, x: 0, y: isUntradable(card.id) ? 4 : 0, scale: 1, rotate: fanAngle(index, hand.length) }}
                   exit={{ opacity: 0, y: -60, scale: 0.6 }}
                   transition={{ delay: index * 0.06, type: 'spring', stiffness: 260, damping: 22 }}
                   style={{ zIndex: index }}
@@ -429,7 +430,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
                     interactive={canAct}
                     dragging={drag?.cardId === card.id}
                     fresh={fresh.includes(card.id)}
-                    tradeCue={canAct}
+                    untradable={isUntradable(card.id)}
                     selected={selectedJoker === card.id}
                     onPointerDown={(event) => startPointerDrag(event, card.id)}
                     onClick={() => {
@@ -462,60 +463,61 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           </AnimatePresence>
         </div>
 
-        {/* Bottom HUD */}
-        <div className="trade-cluster">
-          <motion.div
-            data-discard-zone="true"
-            className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${discardInvalid ? 'is-invalid' : ''} ${canTrade ? '' : 'is-disabled'}`}
-            animate={{ scale: discardHighlighted ? 1.05 : 1, rotate: -6 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 22 }}
-          >
-            <span className="discard-plaque-text">
-              {state.scores[seat] < 1 ? (
-                <span>NEED 1 POINT TO TRADE</span>
-              ) : tradesLeft <= 0 ? (
-                <span>NO TRADES LEFT THIS TURN</span>
-              ) : (
-                <>
-                  <span>DRAG HERE TO</span>
-                  <span>DISCARD AND</span>
-                  <span>DRAW</span>
-                </>
-              )}
-            </span>
-            <AnimatePresence>
-              {discardBurst && (
-                <motion.span
-                  key={discardBurst}
-                  className="discard-burst"
-                  initial={{ opacity: 1, scale: 0.3 }}
-                  animate={{ opacity: 0, scale: 2.2 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.6 }}
-                />
-              )}
-            </AnimatePresence>
-          </motion.div>
-          {quickDraw && selectedJoker && canTradeCard(selectedJoker) && (
-            <button className="quick-trade-button" onClick={() => trade(selectedJoker)}>TRADE</button>
-          )}
-          <button
-            className={`action-button trade-all-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
-            disabled={!canAct || playable.length > 0}
-            onClick={tradeAll}
-          >
-            TRADE ALL {'&'} END TURN
-          </button>
-          {playable.length > 0 && <p className="action-caption">Requires no playable cards</p>}
-          <p className="remaining-trades">Remaining trades: {tradesLeft}</p>
-          <button
-            className={`pass-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
-            disabled={!canAct || playable.length > 0}
-            onClick={() => onAction({ type: 'pass', seat })}
-          >
-            PASS TURN
-          </button>
-        </div>
+      </div>
+
+      {/* Bottom-right discard / trade cluster */}
+      <div className="trade-cluster">
+        <motion.div
+          data-discard-zone="true"
+          className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${discardInvalid ? 'is-invalid' : ''} ${canTrade ? '' : 'is-disabled'}`}
+          animate={{ scale: discardHighlighted ? 1.05 : 1, rotate: -6 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+        >
+          <span className="discard-plaque-text">
+            {state.scores[seat] < 1 ? (
+              <span>NEED 1 POINT</span>
+            ) : tradesLeft <= 0 ? (
+              <span>NO TRADES LEFT</span>
+            ) : (
+              <>
+                <span>DRAG HERE TO</span>
+                <span>DISCARD AND</span>
+                <span>DRAW</span>
+              </>
+            )}
+          </span>
+          <AnimatePresence>
+            {discardBurst && (
+              <motion.span
+                key={discardBurst}
+                className="discard-burst"
+                initial={{ opacity: 1, scale: 0.3 }}
+                animate={{ opacity: 0, scale: 2.2 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.6 }}
+              />
+            )}
+          </AnimatePresence>
+        </motion.div>
+        {quickDraw && selectedJoker && canTradeCard(selectedJoker) && (
+          <button className="quick-trade-button" onClick={() => trade(selectedJoker)}>TRADE</button>
+        )}
+        <button
+          className={`action-button trade-all-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
+          disabled={!canAct || playable.length > 0}
+          onClick={tradeAll}
+        >
+          TRADE ALL {'&'} END TURN
+        </button>
+        {playable.length > 0 && <p className="action-caption">Requires no playable cards</p>}
+        <p className="remaining-trades">Remaining trades: {tradesLeft}</p>
+        <button
+          className={`pass-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
+          disabled={!canAct || playable.length > 0}
+          onClick={() => onAction({ type: 'pass', seat })}
+        >
+          PASS TURN
+        </button>
       </div>
 
       <AnimatePresence>

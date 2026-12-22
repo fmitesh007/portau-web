@@ -12,7 +12,7 @@ type Props = {
   interactive?: boolean
   dragging?: boolean
   fresh?: boolean
-  tradeCue?: boolean
+  untradable?: boolean
   className?: string
   style?: CSSProperties
 }
@@ -39,7 +39,7 @@ export function CardBack({ small, className = '', style, id }: { small?: boolean
   )
 }
 
-export function Card({ card, onPointerDown, onClick, selected, small, interactive, dragging, fresh, tradeCue, className = '', style }: Props) {
+export function Card({ card, onPointerDown, onClick, selected, small, interactive, dragging, fresh, untradable, className = '', style }: Props) {
   if (isHiddenCard(card)) return <CardBack small={small} className={className} style={style} id={card.id} />
 
   const joker = isJoker(card)
@@ -59,7 +59,7 @@ export function Card({ card, onPointerDown, onClick, selected, small, interactiv
       data-joker={joker ? 'true' : undefined}
       data-fresh={fresh ? 'true' : undefined}
       title={fresh ? 'Freshly drawn — cannot trade again this turn' : undefined}
-      className={`card-face relative shrink-0 select-none ${small ? 'h-[86px] w-[60px]' : 'h-[102px] w-[72px]'} ${interactive ? 'is-interactive' : ''} ${selected ? 'ring-2 ring-cyan-200' : ''} ${dragging ? 'is-drag-source' : ''} ${fresh ? 'is-fresh' : ''} ${className}`}
+      className={`card-face relative shrink-0 select-none ${small ? 'h-[86px] w-[60px]' : 'h-[102px] w-[72px]'} ${interactive ? 'is-interactive' : ''} ${selected ? 'ring-2 ring-cyan-200' : ''} ${dragging ? 'is-drag-source' : ''} ${className}`}
     >
       <span className="card-edge" aria-hidden="true" />
       <div className="card-corner card-corner-tl">
@@ -84,15 +84,7 @@ export function Card({ card, onPointerDown, onClick, selected, small, interactiv
         {joker ? <span className="joker-star leading-none">★</span> : <SuitIcon suit={suit} className={`${pip} ${tone}`} />}
       </div>
       <span className="card-sheen" aria-hidden="true" />
-      {fresh && (
-        <span className="card-fresh-badge" aria-hidden="true">
-          NEW
-          <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="currentColor">
-            <path d="M4 7V5a4 4 0 0 1 8 0v2h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h1Zm2 0h4V5a2 2 0 0 0-4 0v2Z" />
-          </svg>
-        </span>
-      )}
-      {tradeCue && <span className="card-trade-cue" aria-hidden="true">{fresh ? 'LOCKED' : 'TRADABLE'}</span>}
+      {untradable && <span className="card-untradable-line" aria-hidden="true" />}
     </div>
   )
 }
