@@ -18,6 +18,7 @@ import { cloudMode, transportLabel } from '../lib/transport'
 import type { GameMode, GameTransport, Profile, RoomState, Session } from '../types/game'
 import { AvatarFrame } from './AvatarFrame'
 import { AuthModal } from './AuthModal'
+import { FullscreenButton } from './FullscreenButton'
 import { StakeModal } from './StakeModal'
 
 type Props = {
@@ -353,12 +354,12 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const modeBadge = <p className={`lobby-mode-badge ${gameMode === 'blind_hand' ? 'is-blind' : ''}`}>MODE: {modeLabel}</p>
 
   return (
-    <main className="void-bg flex min-h-screen items-center justify-center overflow-y-auto p-3 sm:p-6">
-      <div className="panel-frame relative w-full max-w-2xl p-6 text-center sm:p-8">
-        <div className="flex items-center justify-between gap-4">
-          <div className="text-left">
-            <p className="font-rajdhani text-xs tracking-[0.5em] text-cyan-300/70">WARFRAME-STYLE CARD DUEL</p>
-            <h1 className="font-chakra text-4xl font-bold tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-cyan-500 drop-shadow-[0_0_18px_#00d8ff66] sm:text-5xl">
+    <main className="lobby-root void-bg flex h-[100dvh] max-h-[100dvh] min-h-[100dvh] items-center justify-center overflow-y-auto p-3 sm:p-6">
+      <div className="lobby-panel panel-frame relative w-full max-w-2xl p-6 text-center sm:p-8">
+        <div className="lobby-header flex items-center justify-between gap-4">
+          <div className="lobby-title-block text-left">
+            <p className="lobby-kicker font-rajdhani text-xs tracking-[0.5em] text-cyan-300/70">WARFRAME-STYLE CARD DUEL</p>
+            <h1 className="lobby-title font-chakra text-4xl font-bold tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-cyan-500 drop-shadow-[0_0_18px_#00d8ff66] sm:text-5xl">
               PORTAU
             </h1>
             <p className={`transport-badge ${cloudMode ? '' : 'is-p2p'}`}>{transportLabel}</p>
@@ -370,13 +371,14 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
               <p className="font-rajdhani text-[10px] tracking-widest text-cyan-200/60">{(profile?.chips ?? STARTING_CHIPS).toLocaleString()} CHIPS</p>
             </div>
             <button className="ghost-button" onClick={() => setShowAuth(true)}>SIGN IN / PROFILE</button>
+            <FullscreenButton />
           </div>
         </div>
-        <p className="mt-2 font-rajdhani text-sm tracking-widest text-white/50">CLAIM THE THIRTEEN SLOTS. OUTSCORE YOUR RIVAL.</p>
+        <p className="lobby-subtitle mt-2 font-rajdhani text-sm tracking-widest text-white/50">CLAIM THE THIRTEEN SLOTS. OUTSCORE YOUR RIVAL.</p>
 
         {(screen === 'modes' || screen === 'custom') && (
           <>
-            <div className="mt-6 flex items-center justify-center gap-2">
+            <div className="lobby-mode-row mt-6 flex items-center justify-center gap-2">
               {([['standard', 'STANDARD PORTAU'], ['blind_hand', 'BLIND HAND']] as [GameMode, string][]).map(([option, label]) => (
                 <button
                   key={option}
@@ -393,7 +395,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         )}
 
         {screen === 'modes' && (
-          <div className="lobby-cards mt-6">
+          <div className="lobby-cards lobby-modes mt-6">
             <button className="lobby-card" onClick={() => setWager('bot')}>
               <span className="lobby-card-index">01</span>
               <span className="lobby-card-title">PLAY VS CEPHALON HONRA</span>
@@ -421,7 +423,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         )}
 
         {screen === 'custom' && (
-          <div className="mt-6">
+          <div className="lobby-compact-section mt-6">
             <nav className="store-tabs lobby-tabs" aria-label="Custom lobby actions">
               <button className={`store-tab ${customTab === 'create' ? 'is-active' : ''}`} onClick={() => { setCustomTab('create'); setError('') }}>CREATE ROOM</button>
               <button className={`store-tab ${customTab === 'join' ? 'is-active' : ''}`} onClick={() => { setCustomTab('join'); setError('') }}>JOIN ROOM</button>
@@ -451,7 +453,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         )}
 
         {screen === 'waiting' && room && (
-          <div className="mt-6">
+          <div className="lobby-compact-section mt-6">
             <p className="font-rajdhani text-xs tracking-[0.4em] text-cyan-200/70">WAITING FOR OPPONENT...</p>
             <p className="lobby-room-code">{room.code}</p>
             <button className="ghost-button" onClick={copyCode}>{copied ? 'COPIED' : 'COPY'}</button>
@@ -482,7 +484,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         )}
 
         {screen === 'searching' && (
-          <div className="mt-6">
+          <div className="lobby-compact-section mt-6">
             <div className="search-radar" aria-hidden="true"><span /><span /><span /></div>
             <p className="mt-6 font-chakra text-lg tracking-[0.25em] text-cyan-200">SEARCHING FOR OPPONENT...</p>
             <p className="font-rajdhani text-xs tracking-widest text-white/45">{elapsed}s · MODE: {modeLabel} · STAKE: ◇ {bet.toLocaleString()} · {transportLabel}</p>
@@ -496,7 +498,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
           </div>
         )}
 
-        <p className="mt-6 font-rajdhani text-[11px] leading-relaxed tracking-wider text-white/35">
+        <p className="lobby-help mt-6 font-rajdhani text-[11px] leading-relaxed tracking-wider text-white/35">
           Drag a card onto its matching rank to score. Trade to chase a better hand. Highest score when all 13 slots fill wins.
         </p>
         <p className="lobby-disclaimer">

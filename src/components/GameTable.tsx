@@ -7,6 +7,7 @@ import { AvatarFrame } from './AvatarFrame'
 import { Card } from './Card'
 import { ChipStoreModal } from './ChipStoreModal'
 import { DiamondSlot } from './DiamondSlot'
+import { FullscreenButton } from './FullscreenButton'
 import { SettingsModal } from './SettingsModal'
 import { TableEnvironment } from './TableEnvironment'
 
@@ -322,6 +323,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               </AnimatePresence>
             </div>
             <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings">⚙</button>
+            <FullscreenButton />
           </div>
         </div>
 

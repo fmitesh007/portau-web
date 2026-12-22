@@ -8,7 +8,7 @@
 
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; }
+html, body, #root { height: 100dvh; margin: 0; }
 body {
   background: #07080b;
   color: #eaf6ff;
@@ -31,7 +31,7 @@ body {
   background: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0.012) 0 2px, transparent 2px 7px);
   opacity: 0.5;
 }
-.table-root { position: relative; height: 100vh; width: 100vw; overflow: hidden; }
+.table-root { position: relative; height: 100dvh; max-height: 100dvh; width: 100vw; overflow: hidden; }
 
 .table-grain {
   opacity: 0.16;
@@ -546,6 +546,7 @@ body {
 .store-backdrop {
   position: fixed;
   inset: 0;
+  height: 100dvh;
   z-index: 100;
   display: flex;
   align-items: center;
@@ -1011,6 +1012,7 @@ body {
 }
 .lobby-account { display: flex; align-items: center; gap: 0.6rem; }
 .lobby-account .ghost-button { padding: 0.4rem 0.7rem; font-size: 0.58rem; }
+.fullscreen-button { white-space: nowrap; padding: 0.4rem 0.7rem; font-size: 0.58rem; }
 .lobby-cards { display: grid; gap: 0.8rem; }
 .lobby-card {
   position: relative;
@@ -1163,4 +1165,73 @@ body {
   .panel-frame { padding: 1rem; }
   .field-input, .store-tab { min-height: 42px; font-size: 16px; }
   .action-button, .ghost-button, .store-button, .stake-preset { min-height: 44px; }
+}
+
+@media (orientation: landscape) and (max-width: 960px), (orientation: landscape) and (max-height: 500px) {
+  .lobby-root { align-items: flex-start; padding: 0.5rem 0.9rem; }
+  .lobby-panel { padding: 0.55rem 0.8rem; }
+  .lobby-header { gap: 0.5rem; }
+  .lobby-title-block { display: flex; align-items: center; gap: 0.45rem; }
+  .lobby-kicker { display: none; }
+  .lobby-title { font-size: clamp(1.3rem, 4.5vh, 2rem); line-height: 1; }
+  .lobby-subtitle { font-size: 0.65rem; margin: 0.15rem 0; }
+  .lobby-account { gap: 0.35rem; }
+  .lobby-account .ghost-button, .fullscreen-button { padding: 0.25rem 0.45rem; font-size: 0.55rem; min-height: 26px; }
+  .lobby-account .avatar-frame { width: 28px; height: 28px; }
+  .lobby-mode-row { margin-top: 0.3rem; gap: 0.35rem; }
+  .lobby-mode-row .mode-tab { padding: 0.35rem 0.7rem; font-size: 0.65rem; }
+  .lobby-mode-row .lobby-mode-badge { margin-top: 0; }
+  .lobby-modes { grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.5rem; }
+  .lobby-card { padding: 0.5rem; gap: 0.15rem; }
+  .lobby-card-index { top: 0.35rem; right: 0.45rem; font-size: 0.55rem; }
+  .lobby-card-title { font-size: 0.78rem; letter-spacing: 0.08em; }
+  .lobby-card-copy { font-size: 0.55rem; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lobby-card .action-button { height: 30px; min-height: 30px; padding: 0.2rem; font-size: 0.65rem; margin-top: 0.25rem; }
+  .lobby-compact-section { margin-top: 0.45rem; }
+  .lobby-help { display: none; }
+  .lobby-disclaimer { font-size: 0.5rem; opacity: 0.6; margin-top: 0.35rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lobby-room-code { font-size: clamp(1.1rem, 5vh, 1.8rem); }
+  .lobby-players { grid-template-columns: repeat(2, 1fr); gap: 0.4rem; margin-top: 0.4rem; }
+  .lobby-player { padding: 0.3rem 0.45rem; }
+  .lobby-player .avatar-frame { width: 32px; height: 32px; }
+  .search-radar { width: clamp(56px, 18vh, 90px); height: clamp(56px, 18vh, 90px); margin: 0.35rem auto; }
+  .lobby-form { gap: 0.45rem; margin-top: 0.45rem; }
+  .lobby-compact-section .grid { margin-top: 0.4rem; gap: 0.4rem; }
+  .lobby-compact-section .action-button, .lobby-compact-section .ghost-button { min-height: 30px; padding: 0.25rem; font-size: 0.65rem; }
+
+  .store-backdrop { padding: 0.35rem; }
+  .store-panel { max-height: 92dvh; width: min(94vw, 440px); padding: 0.65rem 0.9rem; overflow-y: auto; }
+  .store-header { padding: 0.4rem 0.7rem; }
+  .store-title { font-size: 0.85rem; }
+  .store-subtitle { font-size: 0.55rem; }
+  .store-balance { font-size: 0.7rem; }
+  .store-close { font-size: 0.65rem; }
+  .store-content { padding: 0.65rem 0.9rem; }
+  .stake-presets { grid-template-columns: repeat(5, 1fr); gap: 0.25rem; }
+  .store-footer { padding: 0.5rem 0.9rem; }
+  .field-input, .store-tab { min-height: 34px; font-size: 0.75rem; }
+  .action-button, .ghost-button, .store-button, .stake-preset { min-height: 34px; font-size: 0.7rem; }
+
+  .player-hud { top: 0.35rem; bottom: 0.35rem; left: 0.5rem; gap: 0.35rem; }
+  .player-hud .avatar-frame { width: clamp(28px, 8vh, 48px); height: clamp(28px, 8vh, 48px); }
+  .player-hud .hud-label { font-size: clamp(0.5rem, 1.8vh, 0.72rem); letter-spacing: 0.08em; }
+  .table-root .card-face, .table-root .card-back { width: clamp(38px, 9.5vh, 68px); height: auto; aspect-ratio: 72 / 102; }
+  .table-root .card-face > .absolute > svg, .table-root .joker-emblem svg { max-width: 70%; max-height: 70%; }
+  .table-grid-compact { grid-template-rows: 12% 15% 33% 25% 15%; padding-inline: 0.8%; }
+  .blade { height: clamp(46px, 18vh, 110px); max-width: clamp(26px, 11vh, 64px); }
+  .blade-label { font-size: clamp(0.65rem, 2.2vh, 1rem); }
+  .slot-card { --slot-scale: 0.5; }
+  .opponent-hand { min-height: 0; }
+  .hand-card .card-face { scale: 1; }
+  .hand-card { margin-left: -4px; }
+  .currency-pill { padding: 0.2rem 0.5rem; gap: 0.25rem; font-size: 0.65rem; }
+  .currency-pill svg { width: 14px; height: 14px; }
+  .settings-button { width: 30px; height: 30px; font-size: 0.85rem; }
+  .fullscreen-button { min-height: 28px; padding: 0.2rem 0.4rem; font-size: 0.55rem; }
+  .trade-cluster { right: 8px; bottom: 8px; width: 140px; gap: 3px; }
+  .discard-plaque { width: 140px; height: 40px; margin-bottom: 2px; }
+  .discard-plaque-text { font-size: 0.48rem; }
+  .trade-all-button { min-height: 24px; padding: 0.15rem; font-size: 0.55rem; }
+  .pass-button { min-height: 24px; padding: 0.15rem; font-size: 0.5rem; }
+  .action-caption, .remaining-trades { font-size: 0.5rem; }
 }
