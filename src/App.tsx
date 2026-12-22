@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { applyAction, botAction, toRoomView } from './lib/cards'
-import { continueAsGuest, loadProfile, saveProfile } from './lib/auth'
+import { loadProfile, saveProfile } from './lib/auth'
 import { fetchRoom, saveRoom, subscribeRoom } from './lib/supabase'
 import { cloudMode, transportLabel } from './lib/transport'
+import { AuthModal } from './components/AuthModal'
 import { GameTable } from './components/GameTable'
 import { Lobby } from './components/Lobby'
 import type { GameAction, Profile, RoomState, Session } from './types/game'
@@ -11,6 +12,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [room, setRoom] = useState<RoomState | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
+  const [authReady, setAuthReady] = useState(false)
   const [error, setError] = useState('')
   const [uiBlocked, setUiBlocked] = useState(false)
   const [disconnected, setDisconnected] = useState(false)
@@ -23,9 +25,13 @@ export default function App() {
 
   useEffect(() => {
     void loadProfile()
-      .then((loaded) => loaded ?? continueAsGuest('TENNO'))
-      .then(setProfile)
+      .then((loaded) => {
+        if (!loaded) return
+        profileRef.current = loaded
+        setProfile(loaded)
+      })
       .catch(() => setProfile(null))
+      .finally(() => setAuthReady(true))
   }, [])
 
   useEffect(() => {
@@ -145,31 +151,31 @@ export default function App() {
     chipsRef.current = null
   }
 
-  if (!session || !room) {
-    return (
-      <>
-        <Lobby profile={profile} onProfileChange={changeProfile} onStart={start} />
-        {error && <p className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded bg-red-950/90 px-4 py-2 font-rajdhani text-sm text-red-200">{error}</p>}
-      </>
-    )
-  }
+  const authGate = authReady && !profile && (
+    <AuthModal profile={null} onProfileChange={changeProfile} onLogout={() => changeProfile(null)} />
+  )
 
   return (
     <>
-      <GameTable
-        state={toRoomView(room, session.seat)}
-        seat={session.seat}
-        onAction={act}
-        onUiBlockedChange={setUiBlocked}
-        onLeave={leave}
-        playerId={session.playerId}
-        profile={profile}
-        onProfileChange={(next) => { profileRef.current = next; setProfile(next) }}
-        onLogout={() => changeProfile(null)}
-        isOnline={session.mode === 'online'}
-        transportLabel={transportLabel}
-        disconnected={disconnected}
-      />
+      {!session || !room ? (
+        <Lobby profile={profile} onProfileChange={changeProfile} onStart={start} />
+      ) : (
+        <GameTable
+          state={toRoomView(room, session.seat)}
+          seat={session.seat}
+          onAction={act}
+          onUiBlockedChange={setUiBlocked}
+          onLeave={leave}
+          playerId={session.playerId}
+          profile={profile}
+          onProfileChange={(next) => { profileRef.current = next; setProfile(next) }}
+          onLogout={() => changeProfile(null)}
+          isOnline={session.mode === 'online'}
+          transportLabel={transportLabel}
+          disconnected={disconnected}
+        />
+      )}
+      {authGate}
       {error && <p className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded bg-red-950/90 px-4 py-2 font-rajdhani text-sm text-red-200">{error}</p>}
     </>
   )

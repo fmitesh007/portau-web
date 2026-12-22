@@ -4,7 +4,7 @@ export const RANKS: NormalRank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9',
 export const SUITS: Suit[] = ['sun', 'moon', 'bloom', 'core']
 
 export const STARTING_CHIPS = 100_000
-export const MATCH_TRADE_LIMIT = 4
+export const TRADES_PER_TURN = 4
 
 export const clampBet = (bet: number, chips: number): number => Math.max(0, Math.min(Math.floor(bet) || 0, chips))
 
@@ -93,7 +93,7 @@ export function createRoom(
     deck,
     discardPile: [],
     scores: [0, 0],
-    draws: [MATCH_TRADE_LIMIT, MATCH_TRADE_LIMIT],
+    tradesLeft: [TRADES_PER_TURN, TRADES_PER_TURN],
     drawnThisTurn: [[], []],
     turn: 0,
     status: names[1] ? 'playing' : 'waiting',
@@ -161,7 +161,7 @@ function clone(state: RoomState): RoomState {
     deck: [...state.deck],
     discardPile: [...(state.discardPile ?? [])],
     scores: [...state.scores] as [number, number],
-    draws: [...state.draws] as [number, number],
+    tradesLeft: [...(state.tradesLeft ?? [TRADES_PER_TURN, TRADES_PER_TURN])] as [number, number],
     drawnThisTurn: [
       [...(state.drawnThisTurn?.[0] ?? [])],
       [...(state.drawnThisTurn?.[1] ?? [])],
@@ -172,6 +172,7 @@ function clone(state: RoomState): RoomState {
 
 function endTurn(next: RoomState, seat: Seat): void {
   next.turn = (1 - seat) as Seat
+  next.tradesLeft[next.turn] = TRADES_PER_TURN
   next.drawnThisTurn = [[], []]
 }
 
@@ -290,7 +291,8 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
   }
 
   if (action.type === 'trade') {
-    if (state.scores[action.seat] < 1 || state.draws[action.seat] <= 0) return state
+    const tradesLeft = state.tradesLeft?.[action.seat] ?? TRADES_PER_TURN
+    if (state.scores[action.seat] < 1 || tradesLeft <= 0) return state
     const fresh = state.drawnThisTurn?.[action.seat] ?? []
     const card = state.players[action.seat].hand.find((item) => item.id === action.cardId && !fresh.includes(item.id))
     if (!card) return state
@@ -301,7 +303,7 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     const drawn = drawOne(next, action.seat)
     if (drawn) next.drawnThisTurn![action.seat].push(drawn.id)
     next.scores[action.seat] -= 1
-    next.draws[action.seat] -= 1
+    next.tradesLeft[action.seat] -= 1
     next.revision++
     return next
   }
@@ -337,7 +339,7 @@ export function botAction(state: RoomState): GameAction | null {
   }
   if (best) return { type: 'play', seat, cardId: best.cardId, slot: best.slot }
 
-  if (state.draws[seat] > 0) {
+  if ((state.tradesLeft?.[seat] ?? TRADES_PER_TURN) > 0) {
     const fresh = state.drawnThisTurn?.[seat] ?? []
     const tradable = state.players[seat].hand.find((card) => !fresh.includes(card.id))
     if (tradable) return { type: 'trade', seat, cardId: tradable.id }

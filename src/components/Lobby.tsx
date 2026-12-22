@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { applyAction, createRoom, makeCode, reconcileBet, STARTING_CHIPS } from '../lib/cards'
 import {
-  addToQueue,
   deleteQueueEntry,
   deleteRoom,
   deleteStalePublicRooms,
@@ -13,7 +12,7 @@ import {
   subscribeRoom,
   supabaseEnabled,
 } from '../lib/supabase'
-import { createP2PHost, joinP2P } from '../lib/p2p'
+import { createP2PHost, createP2PQuickHost, joinP2P, joinP2PQuick, PEER_ID_UNAVAILABLE } from '../lib/p2p'
 import { cloudMode, transportLabel } from '../lib/transport'
 import type { GameMode, GameTransport, Profile, RoomState, Session } from '../types/game'
 import { AvatarFrame } from './AvatarFrame'
@@ -32,7 +31,7 @@ type CustomTab = 'create' | 'join'
 
 const savedMode = (): GameMode => (localStorage.getItem('portau.gamemode') === 'blind_hand' ? 'blind_hand' : 'standard')
 const roomId = (code: string) => `portau-room-${code}`
-const quickId = (mode: GameMode, bet: number) => `portau-qm-${mode}-${bet}`
+const quickId = (mode: GameMode) => `portau-qm-${mode}`
 const ROOM_NOT_FOUND = 'Room not found or already started'
 const NOT_ENOUGH_CHIPS = "Not enough chips for this room's stake"
 type WagerKind = 'bot' | 'custom' | 'quick'
@@ -196,35 +195,34 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     try {
       if (cloudMode) {
         if (!supabaseEnabled) return
+        const existing = await findPublicRoom(gameMode)
+        if (existing) {
+          const joined = await joinExisting(existing.code, amount)
+          onStart(joined.session, joined.room)
+          return
+        }
         const roomCode = makeCode()
         const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], true, amount)
         fresh.players[0] = { ...fresh.players[0], ...identity }
         await insertRoom(fresh, true)
-        queueId.current = await addToQueue({
-          profile_id: queueProfileId,
-          username: playerName,
-          room_code: roomCode,
-          game_mode: gameMode,
-          bet: amount,
-        })
         roomRef.current = fresh
         setRoom(fresh)
         setScreen('searching')
         return
       }
 
-      const fresh = createRoom(makeCode(), [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], true, amount)
-      fresh.players[0] = { ...fresh.players[0], ...identity }
+      const id = quickId(gameMode)
       try {
-        const transport = await createP2PHost(quickId(gameMode, amount), fresh)
+        const transport = await createP2PQuickHost(id, identity, gameMode, amount)
         p2pRef.current = transport
         watchHostMatch(transport)
-        roomRef.current = fresh
-        setRoom(fresh)
+        roomRef.current = null
+        setRoom(null)
         setScreen('searching')
-      } catch {
+      } catch (err) {
+        if (!(err instanceof Error) || err.message !== PEER_ID_UNAVAILABLE) throw err
         // Shared ID taken: become the joiner instead of reporting a failed search.
-        const { transport, state } = await joinP2P(quickId(gameMode, amount), { ...identity, preferredBet: amount })
+        const { transport, state } = await joinP2PQuick(id, { ...identity, preferredBet: amount })
         started.current = true
         p2pRef.current = transport
         onStart({ code: state.code, seat: 1, mode: 'online', name: playerName, playerId, transport }, state)
@@ -321,10 +319,11 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     const poll = async () => {
       if (started.current) return
       try {
-        const found = await findPublicRoom(gameMode, bet, room.code)
+        const found = await findPublicRoom(gameMode, room.code)
         if (found && found.code < room.code && !found.players[1].name) {
-          started.current = true
           const joined = await joinExisting(found.code, bet)
+          started.current = true
+          unsubscribe.current?.()
           onStart(joined.session, joined.room)
         }
       } catch {
@@ -334,7 +333,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     void poll()
     const timer = window.setInterval(() => void poll(), 1000)
     return () => window.clearInterval(timer)
-  }, [screen, room?.code, gameMode])
+  }, [screen, room?.code, gameMode, bet])
 
   useEffect(() => {
     if (screen !== 'searching') return
@@ -393,6 +392,8 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             {modeBadge}
           </>
         )}
+
+        {screen === 'modes' && error && <p className="mt-3 font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
 
         {screen === 'modes' && (
           <div className="lobby-cards lobby-modes mt-6">

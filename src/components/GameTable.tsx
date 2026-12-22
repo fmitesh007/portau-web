@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { RANKS, STARTING_CHIPS, isJoker, playableCards, rankIndex, scoreForSlot, visibleCards } from '../lib/cards'
+import { RANKS, STARTING_CHIPS, TRADES_PER_TURN, isJoker, playableCards, rankIndex, scoreForSlot, visibleCards } from '../lib/cards'
 import type { GameAction, Profile, RoomView, ScoreEvent, Seat } from '../types/game'
 import { AvatarFrame } from './AvatarFrame'
 import { Card } from './Card'
@@ -91,6 +91,9 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [invalidSlot, setInvalidSlot] = useState<number | null>(null)
   const [flash, setFlash] = useState<Flash | null>(null)
   const [discardBurst, setDiscardBurst] = useState<number | null>(null)
+  const [quickDraw, setQuickDraw] = useState(() => localStorage.getItem('portau.quickDraw') === 'true')
+  const [selectedJoker, setSelectedJoker] = useState<string | null>(null)
+  const [discardInvalid, setDiscardInvalid] = useState(false)
 
   const invalidTimer = useRef<number | undefined>(undefined)
   const flashTimer = useRef<number | undefined>(undefined)
@@ -136,8 +139,9 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const opponentHand = state.players[opponent].hand
   const playable = playableCards(hand, state.board)
   const fresh = state.drawnThisTurn?.[seat] ?? []
-  const tradesLeft = state.draws[seat]
+  const tradesLeft = state.tradesLeft?.[seat] ?? TRADES_PER_TURN
   const canTrade = state.scores[seat] >= 1 && tradesLeft > 0
+  const canTradeCard = (cardId: string) => canTrade && !fresh.includes(cardId)
   const dragCard = drag ? hand.find((card) => card.id === drag.cardId) : null
   const discardHighlighted = discardOver && canTrade
 
@@ -173,10 +177,11 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
 
   const trade = (cardId: string) => {
     if (!canAct) return
-    if (state.scores[seat] < 1) return showFlash('NOT ENOUGH POINTS TO TRADE')
-    if (tradesLeft <= 0) return showFlash('NO TRADES REMAINING')
-    if (fresh.includes(cardId)) return showFlash('FRESH CARD — CANNOT TRADE THIS TURN')
+    if (state.scores[seat] < 1) return showFlash('Need 1 point')
+    if (tradesLeft <= 0) return showFlash('No trades left')
+    if (fresh.includes(cardId)) return showFlash('Cannot trade freshly drawn card this turn')
     onAction({ type: 'trade', seat, cardId })
+    setSelectedJoker(null)
     setDiscardBurst(Date.now() + Math.random())
     window.clearTimeout(burstTimer.current)
     burstTimer.current = window.setTimeout(() => setDiscardBurst(null), 650)
@@ -215,15 +220,25 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     }))
   }
 
+  const setQuickDrawPref = (value: boolean) => {
+    setQuickDraw(value)
+    localStorage.setItem('portau.quickDraw', String(value))
+    setSelectedJoker(null)
+  }
+
+  useEffect(() => {
+    setSelectedJoker(null)
+  }, [state.turn, state.revision])
+
   const startPointerDrag = (event: ReactPointerEvent<HTMLDivElement>, cardId: string) => {
-    if (!canAct || event.button !== 0) return
+    if (!canAct || quickDraw || event.button !== 0) return
     pointerStart.current = { cardId, startX: event.clientX, startY: event.clientY, moved: false }
   }
 
   useEffect(() => {
     const move = (event: PointerEvent) => {
       const start = pointerStart.current
-      if (!start) return
+      if (!start || quickDraw) return
       if (!start.moved && Math.hypot(event.clientX - start.startX, event.clientY - start.startY) < 6) return
       start.moved = true
       suppressClick.current = true
@@ -231,21 +246,27 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
       const target = document.elementFromPoint(event.clientX, event.clientY)
       const slot = target?.closest('[data-slot]')
       setDragOverSlot(slot ? Number(slot.getAttribute('data-slot')) : null)
-      setDiscardOver(Boolean(target?.closest('[data-discard-zone]')) && canTrade)
+      const overDiscard = Boolean(target?.closest('[data-discard-zone]'))
+      setDiscardOver(overDiscard && canTrade)
+      setDiscardInvalid(overDiscard && !canTradeCard(start.cardId))
     }
 
     const up = (event: PointerEvent) => {
       const start = pointerStart.current
       if (!start) return
       pointerStart.current = null
-      if (!start.moved) return
+      setDrag(null)
+      setDragOverSlot(null)
+      setDiscardOver(false)
+      setDiscardInvalid(false)
+      if (!start.moved || quickDraw) {
+        window.setTimeout(() => { suppressClick.current = false }, 0)
+        return
+      }
       const target = document.elementFromPoint(event.clientX, event.clientY)
       const slot = target?.closest('[data-slot]')
       if (slot) play(start.cardId, Number(slot.getAttribute('data-slot')))
       else if (target?.closest('[data-discard-zone]')) trade(start.cardId)
-      setDrag(null)
-      setDragOverSlot(null)
-      setDiscardOver(false)
       window.setTimeout(() => { suppressClick.current = false }, 0)
     }
 
@@ -255,7 +276,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
     }
-  }, [canAct, hand, play, trade, tradesLeft])
+  }, [canAct, canTradeCard, hand, play, quickDraw, trade])
 
   return (
     <main className="table-root">
@@ -292,6 +313,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             <p className={`font-chakra text-sm font-bold tracking-[0.25em] ${myTurn ? 'text-cyan-200' : 'text-white/40'}`}>
               {state.status === 'waiting' ? 'WAITING FOR RIVAL' : myTurn ? 'YOUR TURN' : 'RIVAL TURN'}
             </p>
+            {quickDraw && <p className="quick-draw-indicator">QUICK DRAW ON</p>}
           </div>
 
           <div className="flex items-center justify-end gap-2">
@@ -356,6 +378,13 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
                 invalid={invalidSlot === index}
                 hint={occupant ? null : scoreForSlot(state.board, index)}
                 stealable={Boolean(occupant && isJoker(occupant) && hand.some((card) => !isJoker(card) && rankIndex(card.rank) === index))}
+                quickTarget={Boolean(quickDraw && selectedJoker && !state.board[index])}
+                onClick={quickDraw && selectedJoker && !state.board[index]
+                  ? () => {
+                      onAction({ type: 'play', seat, cardId: selectedJoker, slot: index })
+                      setSelectedJoker(null)
+                    }
+                  : undefined}
               />
             )
           })}
@@ -393,15 +422,37 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
                   exit={{ opacity: 0, y: -60, scale: 0.6 }}
                   transition={{ delay: index * 0.06, type: 'spring', stiffness: 260, damping: 22 }}
                   style={{ zIndex: index }}
-                  className={`hand-card ${index ? '-ml-1' : ''} ${canAct ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                  className={`hand-card ${index ? '-ml-1' : ''} ${canAct ? (quickDraw ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing') : ''}`}
                 >
                   <Card
                     card={card}
                     interactive={canAct}
                     dragging={drag?.cardId === card.id}
+                    fresh={fresh.includes(card.id)}
+                    tradeCue={canAct}
+                    selected={selectedJoker === card.id}
                     onPointerDown={(event) => startPointerDrag(event, card.id)}
                     onClick={() => {
-                      if (suppressClick.current || targetSlot === null || targetSlot < 0) return
+                      if (suppressClick.current) return
+                      if (quickDraw) {
+                        if (!canAct) return
+                        if (isJoker(card)) {
+                          setSelectedJoker(selectedJoker === card.id ? null : card.id)
+                          return
+                        }
+                        const slot = rankIndex(card.rank)
+                        if (slot < 0) return
+                        const occupant = state.board[slot]
+                        if (occupant && !isJoker(occupant)) {
+                          if (canTradeCard(card.id)) trade(card.id)
+                          else rejectSlot(slot, 'Slot already occupied')
+                          return
+                        }
+                        play(card.id, slot)
+                        setSelectedJoker(null)
+                        return
+                      }
+                      if (targetSlot === null || targetSlot < 0) return
                       play(card.id, targetSlot)
                     }}
                   />
@@ -415,14 +466,22 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         <div className="trade-cluster">
           <motion.div
             data-discard-zone="true"
-            className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${canTrade ? '' : 'is-disabled'}`}
+            className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${discardInvalid ? 'is-invalid' : ''} ${canTrade ? '' : 'is-disabled'}`}
             animate={{ scale: discardHighlighted ? 1.05 : 1, rotate: -6 }}
             transition={{ type: 'spring', stiffness: 360, damping: 22 }}
           >
             <span className="discard-plaque-text">
-              <span>DRAG HERE TO</span>
-              <span>DISCARD AND</span>
-              <span>DRAW</span>
+              {state.scores[seat] < 1 ? (
+                <span>NEED 1 POINT TO TRADE</span>
+              ) : tradesLeft <= 0 ? (
+                <span>NO TRADES LEFT THIS TURN</span>
+              ) : (
+                <>
+                  <span>DRAG HERE TO</span>
+                  <span>DISCARD AND</span>
+                  <span>DRAW</span>
+                </>
+              )}
             </span>
             <AnimatePresence>
               {discardBurst && (
@@ -437,6 +496,9 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               )}
             </AnimatePresence>
           </motion.div>
+          {quickDraw && selectedJoker && canTradeCard(selectedJoker) && (
+            <button className="quick-trade-button" onClick={() => trade(selectedJoker)}>TRADE</button>
+          )}
           <button
             className={`action-button trade-all-button ${canAct && playable.length === 0 ? 'is-ready' : ''}`}
             disabled={!canAct || playable.length > 0}
@@ -518,6 +580,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             onProfileChange={onProfileChange}
             onLogout={onLogout}
             transportLabel={transportLabel}
+            quickDraw={quickDraw}
+            onQuickDrawChange={setQuickDrawPref}
           />
         )}
       </AnimatePresence>

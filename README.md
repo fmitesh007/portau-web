@@ -15,7 +15,7 @@ npm run dev
 Build/deploy as a static site (`dist/`) to Vercel, Cloudflare Pages, or Netlify with **no env vars**. Vite produces a pure static bundle.
 
 - Works out of the box: local bot matches, local accounts, and PeerJS WebRTC online rooms.
-- Accounts/chips are stored per browser in `localStorage` (`portau.accounts`, `portau.profile.guest`). The local password hash is device-local only, not cloud security.
+- Accounts/chips are stored per browser in `localStorage` (`portau.currentUser`, `portau.accounts`, `portau.profile.guest`). The local password hash is device-local only, not cloud security.
 - PeerJS WebRTC works best on the same network or simple NATs; strict/corporate NATs may need a TURN server for P2P connections to succeed.
 - Custom Lobby and Quick Match use PeerJS peer IDs (`portau-room-CODE`, `portau-qm-<mode>-<bet>`). The host is authoritative and broadcasts state.
 
@@ -62,7 +62,7 @@ Starting a bot match, creating a custom room, or quick match first opens the **M
 - Normal cards go only to their matching rank. Jokers go to any open slot. Score 2 outside two cards, 4 between uneven gaps, and 7 when centred; Ace and King can only score 2.
 - Empty slots show dim cyan hints for 4-point plays and a bright glow for 7-point plays.
 - A matching real card played onto a Joker slot steals that Joker into your hand for 0 points and ends the turn. There is no swap limit.
-- **Trade 1 Card**: drag a card to `DRAG HERE TO DISCARD AND DRAW`. Costs 1 point, has a 4-trade cap for the whole match, does not end the turn, and freshly drawn cards cannot be traded that turn.
+- **Trade 1 Card**: drag a card to `DRAG HERE TO DISCARD AND DRAW`. Costs 1 point, up to 4 trades per turn, does not end the turn, and freshly drawn cards cannot be traded again in the same turn.
 - **Trade All & End Turn**: available only with no playable cards (`Requires no playable cards`), costs 0 points, discards the hand, draws 4, and ends the turn.
 - Playing a card or stealing a Joker ends the turn and refills your hand to 4. `PASS TURN` is disabled while you hold a playable card.
 - The match ends when all 13 slots are filled. Highest score wins.

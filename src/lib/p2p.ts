@@ -1,19 +1,31 @@
 import { Peer, type DataConnection } from 'peerjs'
-import { applyAction, reconcileBet } from './cards'
-import type { GameAction, GameTransport, PlayerIdentity, RoomState } from '../types/game'
+import { applyAction, createRoom, makeCode, reconcileBet } from './cards'
+import type { GameAction, GameMode, GameTransport, PlayerIdentity, RoomState } from '../types/game'
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
+export const PEER_ID_UNAVAILABLE = 'Peer ID unavailable'
+const MATCH_JOIN_FAILED = 'Could not join match, try again'
 
+type HelloMessage = PlayerIdentity & { type: 'hello'; name: string; chips: number; preferredBet: number }
 type WireMessage =
   | { type: 'state'; state: RoomState }
+  | { type: 'start'; state: RoomState }
+  | HelloMessage
   | { type: 'action'; action: GameAction }
   | { type: 'error'; message: string }
 
 const isWireMessage = (value: unknown): value is WireMessage => {
   if (!value || typeof value !== 'object') return false
   const message = value as Record<string, unknown>
-  return message.type === 'state' || message.type === 'action' || (message.type === 'error' && typeof message.message === 'string')
+  return message.type === 'state'
+    || message.type === 'start'
+    || message.type === 'hello'
+    || message.type === 'action'
+    || (message.type === 'error' && typeof message.message === 'string')
 }
+
+const isHelloMessage = (value: unknown): value is HelloMessage =>
+  isWireMessage(value) && value.type === 'hello' && typeof value.name === 'string' && typeof value.chips === 'number'
 
 class P2PTransport implements GameTransport {
   private connection: DataConnection | null = null
@@ -197,6 +209,98 @@ export async function joinP2P(
           return
         }
         if (data.type !== 'state') return
+        settled = true
+        window.clearTimeout(timer)
+        resolve({ transport, state: data.state })
+      })
+    })
+  })
+}
+
+// Quick match uses one shared peer ID per mode; whoever claims it hosts the pairing.
+export async function createP2PQuickHost(
+  id: string,
+  host: PlayerIdentity & { chips: number },
+  gameMode: GameMode,
+  hostPref: number,
+): Promise<P2PTransport> {
+  const peer = new Peer(id)
+  const transport = new P2PTransport(peer, null, 'host')
+  try {
+    await new Promise<void>((resolve, reject) => {
+      peer.once('open', () => resolve())
+      peer.once('error', (error) => {
+        peer.destroy()
+        reject(isErrorType(error, 'unavailable-id') ? new Error(PEER_ID_UNAVAILABLE) : new Error(MATCH_JOIN_FAILED))
+      })
+    })
+  } catch (error) {
+    transport.close()
+    throw error
+  }
+
+  peer.on('connection', (connection) => {
+    const onHello = (data: unknown) => {
+      if (!isHelloMessage(data) || transport.currentState) return
+      const bet = reconcileBet(hostPref, host.chips, data.preferredBet, data.chips)
+      const room = createRoom(makeCode(), [host.name, data.name], gameMode, [host.chips, data.chips], true, bet)
+      room.players[0] = { ...room.players[0], ...host, chips: host.chips, isBot: false }
+      room.players[1] = { ...room.players[1], name: data.name, profileId: data.profileId, glyphId: data.glyphId, avatarUrl: data.avatarUrl, chips: data.chips, isBot: false }
+      room.status = 'playing'
+      room.revision = 1
+      const ready = () => {
+        connection.off('data', onHello)
+        transport.attach(connection)
+        connection.send({ type: 'start', state: room })
+        transport.setState(room)
+      }
+      if (connection.open) ready()
+      else connection.once('open', ready)
+    }
+    connection.on('data', onHello)
+  })
+
+  return transport
+}
+
+export async function joinP2PQuick(
+  id: string,
+  identity: PlayerIdentity & { chips: number; preferredBet: number },
+  timeoutMs = 8000,
+): Promise<{ transport: P2PTransport; state: RoomState }> {
+  const peer = new Peer()
+  const transport = new P2PTransport(peer, null, 'joiner')
+
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const fail = () => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      transport.close()
+      reject(new Error(MATCH_JOIN_FAILED))
+    }
+    const timer = window.setTimeout(fail, timeoutMs)
+
+    peer.once('error', () => fail())
+    peer.once('open', () => {
+      const connection = peer.connect(id, { reliable: true })
+      transport.attach(connection)
+      connection.on('open', () => {
+        connection.send({
+          type: 'hello',
+          name: identity.name,
+          profileId: identity.profileId,
+          glyphId: identity.glyphId,
+          avatarUrl: identity.avatarUrl,
+          chips: identity.chips,
+          preferredBet: identity.preferredBet,
+        })
+      })
+      connection.on('data', (data: unknown) => {
+        if (settled || !isWireMessage(data)) return
+        if (data.type === 'error') return fail()
+        if (data.type !== 'start' && data.type !== 'state') return
         settled = true
         window.clearTimeout(timer)
         resolve({ transport, state: data.state })

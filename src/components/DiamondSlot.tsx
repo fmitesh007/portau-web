@@ -10,17 +10,20 @@ type Props = {
   invalid: boolean
   hint: number | null
   stealable: boolean
+  quickTarget?: boolean
+  onClick?: () => void
 }
 
-export function DiamondSlot({ index, label, card, isTarget, invalid, hint, stealable }: Props) {
+export function DiamondSlot({ index, label, card, isTarget, invalid, hint, stealable, quickTarget, onClick }: Props) {
   const hintClass = card || !hint ? '' : `is-hint-${hint}`
 
   return (
     <motion.div
       animate={{ scale: isTarget ? 1.09 : 1, x: invalid ? [0, -7, 6, -4, 3, 0] : 0 }}
       transition={{ scale: { type: 'spring', stiffness: 420, damping: 22 }, x: { duration: 0.42 } }}
-      className={`blade relative h-[148px] min-w-0 max-w-[84px] flex-1 ${isTarget ? 'is-target' : ''} ${invalid ? 'is-invalid' : ''} ${card ? 'is-occupied' : ''} ${hintClass} ${stealable ? 'is-stealable' : ''}`}
+      className={`blade relative h-[148px] min-w-0 max-w-[84px] flex-1 ${isTarget ? 'is-target' : ''} ${invalid ? 'is-invalid' : ''} ${card ? 'is-occupied' : ''} ${hintClass} ${stealable ? 'is-stealable' : ''} ${quickTarget ? 'is-quick-target' : ''}`}
       data-slot={index}
+      onClick={onClick}
     >
       <svg viewBox="0 0 88 152" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
         <defs>
@@ -89,18 +92,6 @@ export function DiamondSlot({ index, label, card, isTarget, invalid, hint, steal
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {stealable && (
-          <motion.span
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="steal-badge"
-          >
-            STEAL
-          </motion.span>
-        )}
-      </AnimatePresence>
     </motion.div>
   )
 }

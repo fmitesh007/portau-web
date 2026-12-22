@@ -12,10 +12,10 @@ type Props = {
   embedded?: boolean
 }
 
-type Tab = 'signin' | 'register'
+type Tab = 'register' | 'signin'
 
 export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedded = false }: Props) {
-  const [tab, setTab] = useState<Tab>('signin')
+  const [tab, setTab] = useState<Tab>('register')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -73,8 +73,8 @@ export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedde
     <div className={`store-panel auth-panel ${embedded ? 'auth-inline' : 'relative max-h-[90dvh] w-full max-w-md'}`}>
       <header className="store-header">
         <div>
-          <p className="store-title">{profile ? 'ACCOUNT' : 'TENNO ID'}</p>
-          <p className="store-subtitle">SAVE CHIPS ACROSS SESSIONS</p>
+          <p className="store-title">{profile ? 'ACCOUNT' : 'ENTER THE ORIGIN SYSTEM'}</p>
+          <p className="store-subtitle">{profile ? 'SAVE CHIPS ACROSS SESSIONS' : 'SIGN IN OR CREATE ACCOUNT'}</p>
         </div>
         {onClose && <button className="store-close" onClick={onClose} aria-label="Close account panel">[ X ]</button>}
       </header>
@@ -96,8 +96,9 @@ export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedde
             </section>
           ) : (
             <>
+              <p className="settings-hint auth-welcome">Create an account or sign in to track and save your chips across matches.</p>
               <nav className="store-tabs auth-tabs" aria-label="Account actions">
-                {([['signin', 'SIGN IN'], ['register', 'REGISTER']] as [Tab, string][]).map(([id, label]) => (
+                {([['register', 'CREATE ACCOUNT'], ['signin', 'SIGN IN']] as [Tab, string][]).map(([id, label]) => (
                   <button key={id} className={`store-tab ${tab === id ? 'is-active' : ''}`} onClick={() => { setTab(id); setError('') }}>
                     {label}
                   </button>
@@ -122,8 +123,7 @@ export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedde
                 <button className="store-button" disabled={busy} onClick={() => void submit()}>
                   {busy ? 'PLEASE WAIT...' : tab === 'signin' ? 'SIGN IN' : 'CREATE ACCOUNT'}
                 </button>
-                <button className="ghost-button" disabled={busy} onClick={() => void guest()}>CONTINUE AS GUEST</button>
-                <p className="settings-hint">Guest sessions save chips in this browser only.</p>
+                <button className="ghost-button" disabled={busy} onClick={() => void guest()}>CONTINUE AS GUEST (chips saved on this device only)</button>
               </div>
             </>
           )}

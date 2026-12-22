@@ -3,7 +3,7 @@ import { STARTING_CHIPS } from './cards'
 import { supabase } from './supabase'
 
 const GUEST_KEY = 'portau.profile.guest'
-const CURRENT_KEY = 'portau.profile.current'
+const CURRENT_KEY = 'portau.currentUser'
 const ACCOUNTS_KEY = 'portau.accounts'
 
 type LocalAccount = {

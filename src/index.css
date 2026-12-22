@@ -368,6 +368,12 @@ body {
   cursor: not-allowed;
   box-shadow: inset 0 0 0 1px rgba(255, 120, 105, 0.12);
 }
+.discard-plaque.is-invalid {
+  opacity: 0.9;
+  cursor: not-allowed;
+  border-color: #ff3b30;
+  box-shadow: 0 0 18px rgba(255, 59, 48, 0.65), inset 0 0 12px rgba(255, 59, 48, 0.25);
+}
 .discard-burst {
   position: absolute;
   inset: -18px;
@@ -434,6 +440,74 @@ body {
 }
 .hand-card { transform-style: preserve-3d; }
 .card-face.is-drag-source { opacity: 0.2; filter: grayscale(0.7); transform: scale(0.96); }
+.card-face.is-fresh {
+  filter: saturate(0.45) brightness(0.78);
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.7), inset 0 0 0 2px rgba(120, 140, 150, 0.45);
+}
+.card-face.is-fresh.is-interactive:hover {
+  filter: saturate(0.5) brightness(0.82);
+  box-shadow: 0 16px 28px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(160, 180, 190, 0.5);
+}
+.card-fresh-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0.1rem 0.28rem;
+  border: 1px solid rgba(191, 246, 255, 0.5);
+  border-radius: 2px;
+  background: rgba(12, 26, 32, 0.94);
+  color: #bff7ff;
+  font-family: var(--font-chakra);
+  font-size: 0.45rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  pointer-events: none;
+}
+.card-trade-cue {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 6;
+  padding: 0.05rem 0.3rem;
+  border-radius: 2px;
+  background: rgba(6, 18, 22, 0.9);
+  color: #8ff6ff;
+  font-family: var(--font-rajdhani);
+  font-size: 0.5rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+.card-face.is-fresh .card-trade-cue { color: #9aaab0; }
+.card-face.is-interactive:hover .card-trade-cue { opacity: 0.9; }
+.quick-draw-indicator {
+  font-family: var(--font-rajdhani);
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  color: #8ff6ff;
+  text-shadow: 0 0 8px rgba(0, 216, 255, 0.6);
+}
+.quick-trade-button {
+  min-height: 22px;
+  width: 100%;
+  border: 1px solid #00d8ff;
+  background: rgba(0, 216, 255, 0.18);
+  color: #bff7ff;
+  font-family: var(--font-chakra);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  cursor: pointer;
+}
+.blade.is-quick-target svg polygon:nth-of-type(1) { stroke: #8ff6ff; stroke-width: 4; }
+.blade.is-quick-target .blade-pulse { opacity: 1; animation-duration: 1s; }
 .drag-ghost {
   position: fixed;
   pointer-events: none;
@@ -463,22 +537,6 @@ body {
 .blade.is-hint-7 svg polygon:nth-of-type(1) { stroke: #8ff6ff; stroke-width: 3; }
 .blade.is-hint-7 .blade-pulse { opacity: 1; animation-duration: 1s; }
 .blade.is-hint-7 .blade-label { color: #fff; text-shadow: 0 0 8px #00e5ff, 0 0 22px #00d8ff; }
-.steal-badge {
-  position: absolute;
-  top: -7px;
-  left: 50%;
-  z-index: 8;
-  translate: -50% 0;
-  padding: 0.1rem 0.35rem;
-  border: 1px solid #ffbe5c;
-  background: rgba(45, 25, 4, 0.92);
-  color: #ffd894;
-  font-family: var(--font-chakra);
-  font-size: 0.52rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  pointer-events: none;
-}
 .blade.is-target svg polygon:nth-of-type(1) { stroke: #00e5ff; stroke-width: 4; }
 .blade.is-target::after {
   content: "";
@@ -908,6 +966,26 @@ body {
   color: #bff7ff;
 }
 .settings-mode.is-blind { color: #ffd894; text-shadow: 0 0 10px rgba(255, 190, 92, 0.5); }
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 20, 24, 0.75);
+  cursor: pointer;
+}
+.settings-toggle.is-on { border-color: #00d8ff; background: rgba(0, 216, 255, 0.12); }
+.settings-toggle-state {
+  font-family: var(--font-chakra);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #8ff6ff;
+}
+.settings-toggle:not(.is-on) .settings-toggle-state { color: rgba(255, 255, 255, 0.45); }
 .settings-hint {
   padding: 0.7rem 0.9rem;
   border-left: 2px solid #00d8ff;
@@ -1098,6 +1176,7 @@ body {
 .glyph-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .glyph-actions .ghost-button { padding: 0.45rem 0.8rem; font-size: 0.6rem; }
 .auth-content { gap: 0.9rem; }
+.auth-welcome { text-align: left; }
 .auth-tabs { border-right: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .auth-form { display: grid; gap: 0.8rem; margin-top: 1rem; text-align: left; }
 .auth-profile-row { display: flex; align-items: center; gap: 0.9rem; }
@@ -1212,7 +1291,7 @@ body {
   .field-input, .store-tab { min-height: 34px; font-size: 0.75rem; }
   .action-button, .ghost-button, .store-button, .stake-preset { min-height: 34px; font-size: 0.7rem; }
 
-  .player-hud { top: 0.35rem; bottom: 0.35rem; left: 0.5rem; gap: 0.35rem; }
+  .player-hud { left: 0.5rem; gap: 0.35rem; pointer-events: none; }
   .player-hud .avatar-frame { width: clamp(28px, 8vh, 48px); height: clamp(28px, 8vh, 48px); }
   .player-hud .hud-label { font-size: clamp(0.5rem, 1.8vh, 0.72rem); letter-spacing: 0.08em; }
   .table-root .card-face, .table-root .card-back { width: clamp(38px, 9.5vh, 68px); height: auto; aspect-ratio: 72 / 102; }

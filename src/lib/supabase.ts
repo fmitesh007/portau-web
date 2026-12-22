@@ -42,25 +42,25 @@ export async function deleteStalePublicRooms(): Promise<void> {
   await supabase.from('rooms').delete().in('code', data.map((row) => row.code))
 }
 
-// Generated columns from migration 002 keep this query indexable.
-export async function findPublicRoom(gameMode: GameMode, bet: number, excludeCode?: string): Promise<RoomState | null> {
+// Filter room.state in JS: generated columns may not exist on older databases.
+export async function findPublicRoom(gameMode: GameMode, excludeCode?: string): Promise<RoomState | null> {
   if (!supabase) return null
   void deleteStalePublicRooms()
-  const cutoff = new Date(Date.now() - 5 * 60_000).toISOString()
-  let query = supabase
+  const { data, error } = await supabase
     .from('rooms')
     .select('code,state')
     .eq('is_public', true)
-    .eq('game_mode', gameMode)
-    .eq('stake', bet)
-    .eq('room_status', 'waiting')
-    .gte('created_at', cutoff)
     .order('created_at', { ascending: true })
-    .limit(1)
-  if (excludeCode) query = query.neq('code', excludeCode)
-  const { data, error } = await query
+    .limit(20)
   if (error) throw error
-  return (data?.[0]?.state as RoomState | undefined) ?? null
+  const found = data?.find((row) => {
+    const state = row.state as RoomState | null | undefined
+    return state?.status === 'waiting'
+      && state.gameMode === gameMode
+      && !state.players[1]?.name
+      && row.code !== excludeCode
+  })
+  return (found?.state as RoomState | undefined) ?? null
 }
 
 export type QueueEntry = {
@@ -96,7 +96,8 @@ export async function deleteQueueEntry(id: string): Promise<void> {
 // action wins and this returns false instead of overwriting it.
 export async function saveRoom(state: RoomState, expectedRevision?: number): Promise<boolean> {
   if (!supabase) return true
-  let query = supabase.from('rooms').update({ state }).eq('code', state.code)
+  const updated = expectedRevision !== undefined ? { ...state, revision: expectedRevision + 1 } : state
+  let query = supabase.from('rooms').update({ state: updated }).eq('code', updated.code)
   if (expectedRevision !== undefined) query = query.eq('state->>revision', String(expectedRevision))
   const { data, error } = await query.select('id')
   if (error) throw error
@@ -105,16 +106,15 @@ export async function saveRoom(state: RoomState, expectedRevision?: number): Pro
 
 export function subscribeRoom(code: string, onState: (state: RoomState) => void): () => void {
   if (!supabase) return () => {}
+  const filter = `code=eq.${code}`
+  const handler = (payload: { new: Record<string, unknown> | null }) => {
+    const state = payload.new?.state as RoomState | undefined
+    if (state) onState(state)
+  }
   const channel = supabase
     .channel(`portau:${code}`)
-    .on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${code}` },
-      (payload) => {
-        const state = (payload.new as Record<string, unknown> | null)?.state as RoomState | undefined
-        if (state) onState(state)
-      },
-    )
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter }, handler)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'rooms', filter }, handler)
     .subscribe()
 
   return () => {

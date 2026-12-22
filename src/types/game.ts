@@ -72,8 +72,8 @@ export interface RoomState {
   deck: Card[]
   discardPile?: Card[]
   scores: [number, number]
-  // Trades remaining for the whole match (4 each), not per turn.
-  draws: [number, number]
+  // Single-card trades remaining in each seat's current turn (4 each).
+  tradesLeft: [number, number]
   // Cards drawn by each player during the current turn; these cannot be traded again this turn.
   drawnThisTurn?: [string[], string[]]
   turn: Seat
