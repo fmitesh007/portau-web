@@ -1,6 +1,6 @@
 import { Peer, type DataConnection } from 'peerjs'
-import { applyAction, createRoom, makeCode, reconcileBet } from './cards'
-import type { GameAction, GameMode, GameTransport, PlayerIdentity, RoomState } from '../types/game'
+import { applyAction, createRoom, makeCode, reconcileBet } from '../game/cards'
+import type { GameAction, GameMode, GameTransport, PlayerIdentity, RoomState } from '../../types/game'
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
 export const PEER_ID_UNAVAILABLE = 'Peer ID unavailable'

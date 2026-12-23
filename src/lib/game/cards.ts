@@ -1,4 +1,4 @@
-import type { Card, CardView, GameAction, GameMode, HiddenCard, NormalRank, PlayerState, PlayerView, RoomState, RoomView, Seat, Suit } from '../types/game'
+import type { Card, CardView, GameAction, GameMode, HiddenCard, NormalRank, PlayerState, PlayerView, RoomState, RoomView, Seat, Suit } from '../../types/game'
 
 export const RANKS: NormalRank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
 export const SUITS: Suit[] = ['sun', 'moon', 'bloom', 'core']

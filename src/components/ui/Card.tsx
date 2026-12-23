@@ -1,6 +1,6 @@
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
-import { isHiddenCard, isJoker } from '../lib/cards'
-import type { Card as CardType, CardView } from '../types/game'
+import { isHiddenCard, isJoker } from '../../lib/game/cards'
+import type { Card as CardType, CardView } from '../../types/game'
 import { SuitIcon } from './SuitIcon'
 
 type Props = {

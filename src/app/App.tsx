@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { applyAction, botAction, toRoomView } from './lib/cards'
-import { loadProfile, saveProfile } from './lib/auth'
-import { fetchRoom, saveRoom, subscribeRoom } from './lib/supabase'
-import { cloudMode, transportLabel } from './lib/transport'
-import { AuthModal } from './components/AuthModal'
-import { GameTable } from './components/GameTable'
-import { Lobby } from './components/Lobby'
-import type { GameAction, Profile, RoomState, Session } from './types/game'
+import { applyAction, botAction, toRoomView } from '../lib/game/cards'
+import { loadProfile, saveProfile } from '../lib/profile/auth'
+import { fetchRoom, saveRoom, subscribeRoom } from '../lib/network/supabase'
+import { cloudMode, transportLabel } from '../lib/network/transport'
+import { AuthModal } from '../components/modals/AuthModal'
+import { GameTable } from '../features/table/GameTable'
+import { Lobby } from '../features/lobby/Lobby'
+import type { GameAction, Profile, RoomState, Session } from '../types/game'
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)

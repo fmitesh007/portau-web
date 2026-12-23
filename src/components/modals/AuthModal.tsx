@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import type { Profile } from '../types/game'
-import { continueAsGuest, login, logout, register } from '../lib/auth'
-import { AvatarFrame } from './AvatarFrame'
+import type { Profile } from '../../types/game'
+import { continueAsGuest, login, logout, register } from '../../lib/profile/auth'
+import { AvatarFrame } from '../ui/AvatarFrame'
 
 type Props = {
   profile: Profile | null

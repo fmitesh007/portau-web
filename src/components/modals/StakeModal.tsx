@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { clampBet } from '../lib/cards'
+import { clampBet } from '../../lib/game/cards'
 
 type Props = {
   chips: number

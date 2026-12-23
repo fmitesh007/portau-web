@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import type { GameMode, Profile } from '../types/game'
-import { AvatarGlyphPicker } from './AvatarGlyphPicker'
+import type { GameMode, Profile } from '../../types/game'
+import { AvatarGlyphPicker } from '../ui/AvatarGlyphPicker'
 import { AuthModal } from './AuthModal'
 
 type Tab = 'how' | 'rules' | 'controls' | 'profile' | 'session'

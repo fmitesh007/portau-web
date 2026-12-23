@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { applyAction, createRoom, makeCode, reconcileBet, STARTING_CHIPS } from '../lib/cards'
+import { applyAction, createRoom, makeCode, reconcileBet, STARTING_CHIPS } from '../../lib/game/cards'
 import {
   deleteQueueEntry,
   deleteRoom,
@@ -11,14 +11,14 @@ import {
   saveRoom,
   subscribeRoom,
   supabaseEnabled,
-} from '../lib/supabase'
-import { createP2PHost, createP2PQuickHost, joinP2P, joinP2PQuick, PEER_ID_UNAVAILABLE } from '../lib/p2p'
-import { cloudMode, transportLabel } from '../lib/transport'
-import type { GameMode, GameTransport, Profile, RoomState, Session } from '../types/game'
-import { AvatarFrame } from './AvatarFrame'
-import { AuthModal } from './AuthModal'
-import { FullscreenButton } from './FullscreenButton'
-import { StakeModal } from './StakeModal'
+} from '../../lib/network/supabase'
+import { createP2PHost, createP2PQuickHost, joinP2P, joinP2PQuick, PEER_ID_UNAVAILABLE } from '../../lib/network/p2p'
+import { cloudMode, transportLabel } from '../../lib/network/transport'
+import type { GameMode, GameTransport, Profile, RoomState, Session } from '../../types/game'
+import { AvatarFrame } from '../../components/ui/AvatarFrame'
+import { AuthModal } from '../../components/modals/AuthModal'
+import { FullscreenButton } from '../../components/ui/FullscreenButton'
+import { StakeModal } from '../../components/modals/StakeModal'
 
 type Props = {
   profile: Profile | null

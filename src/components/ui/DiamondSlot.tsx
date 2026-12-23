@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import type { Card as CardType } from '../types/game'
+import type { Card as CardType } from '../../types/game'
 import { Card } from './Card'
 
 type Props = {

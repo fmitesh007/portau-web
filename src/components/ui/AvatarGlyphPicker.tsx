@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import type { Profile } from '../types/game'
-import { saveProfile, uploadAvatar } from '../lib/auth'
+import type { Profile } from '../../types/game'
+import { saveProfile, uploadAvatar } from '../../lib/profile/auth'
 import { AvatarFrame, GLYPHS } from './AvatarFrame'
 
 type Props = {

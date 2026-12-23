@@ -1,6 +1,10 @@
 # Portau Web
 
-Browser-based 2-player Warframe-inspired card duel. React 18 + Vite + TypeScript + Tailwind v4 + Framer Motion. It runs in two automatic modes:
+Browser-based 2-player Warframe-inspired card duel. React 18 + Vite + TypeScript + Tailwind v4 + Framer Motion.
+
+For the project overview, architecture, and directory layout, see [docs/PROJECT.md](docs/PROJECT.md).
+
+It runs in two automatic modes:
 
 - **Cloud (Supabase)** when `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are present.
 - **P2P / Local (zero setup)** when those env vars are absent. No env errors, no backend required.
@@ -68,7 +72,7 @@ Starting a bot match, creating a custom room, or quick match first opens the **M
 - The match ends when all 13 slots are filled. Highest score wins.
 - Final screen shows the winner and score, then **REMATCH (SAME ROOM)** or **LEAVE TO LOBBY**. Online rematches require both players; the button becomes disabled `WAITING FOR OPPONENT...` after you vote. Local bot matches restart instantly.
 
-The top-right `⚙` button opens **Settings** with `HOW TO PLAY`, `RULES`, `PROFILE`, and `SESSION` tabs (room code, active mode badge, and `LEAVE ROOM`).
+The top-right `⚙` button opens **Settings** with `HOW TO PLAY`, `RULES`, `CONTROLS / GAMEPLAY` (including `DRAG AND DROP ONLY`), `PROFILE`, and `SESSION` tabs (room code, active mode badge, and `LEAVE ROOM`).
 
 ## Chips and market
 

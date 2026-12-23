@@ -1,6 +1,6 @@
-import type { Profile } from '../types/game'
-import { STARTING_CHIPS } from './cards'
-import { supabase } from './supabase'
+import type { Profile } from '../../types/game'
+import { STARTING_CHIPS } from '../game/cards'
+import { supabase } from '../network/supabase'
 
 const GUEST_KEY = 'portau.profile.guest'
 const CURRENT_KEY = 'portau.currentUser'

@@ -1,4 +1,4 @@
-import type { Suit } from '../types/game'
+import type { Suit } from '../../types/game'
 
 type Props = { suit: Suit; className?: string }
 
