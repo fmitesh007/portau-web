@@ -39,13 +39,13 @@ export function StakeModal({ chips, confirmLabel, onConfirm, onClose }: Props) {
         animate={{ scale: 1, y: 0 }}
         className="store-panel relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden"
       >
-        <header className="store-header">
+        <header className="store-header wager-header">
           <div>
             <p className="store-title">MATCH WAGER</p>
             <p className="store-subtitle">SET YOUR STAKE BEFORE THE DUEL</p>
           </div>
           <p className="store-balance">◇ {chips.toLocaleString()} CHIPS</p>
-          <button className="store-close" onClick={onClose} aria-label="Close wager">[ X ]</button>
+          <button className="store-close" onClick={onClose} aria-label="Close wager">✕</button>
         </header>
 
         <div className="store-content">

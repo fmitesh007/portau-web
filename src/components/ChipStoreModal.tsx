@@ -83,7 +83,7 @@ export function ChipStoreModal({ balance, adState, onClose, onGrant, onAdClaimed
           </div>
           <div className="flex items-center gap-3">
             <span className="store-balance">◇ {balance.toLocaleString()} CHIPS</span>
-            <button className="store-close" onClick={onClose} aria-label="Close store">[ X ]</button>
+            <button className="store-close" onClick={onClose} aria-label="Close store">✕</button>
           </div>
         </header>
 

@@ -8,8 +8,8 @@ type Tab = 'how' | 'rules' | 'controls' | 'profile' | 'session'
 type Props = {
   code: string
   gameMode: GameMode
-  quickDraw: boolean
-  onQuickDrawChange: (value: boolean) => void
+  dragOnly: boolean
+  onDragOnlyChange: (value: boolean) => void
   onClose: () => void
   onLeave: () => void
   profile?: Profile | null
@@ -50,7 +50,7 @@ const TABS: [Tab, string][] = [
   ['session', 'SESSION'],
 ]
 
-export function SettingsModal({ code, gameMode, quickDraw, onQuickDrawChange, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
+export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
   const [tab, setTab] = useState<Tab>('how')
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
 
@@ -75,10 +75,10 @@ export function SettingsModal({ code, gameMode, quickDraw, onQuickDrawChange, on
             <p className="store-title">SETTINGS</p>
             <p className="store-subtitle">PORTAU · WARFRAME UPDATE 45</p>
           </div>
-          <button className="store-close" onClick={onClose} aria-label="Close settings">[ X ]</button>
+          <button className="store-close" onClick={onClose} aria-label="Close settings">✕</button>
         </header>
 
-        <div className="store-body">
+        <div className={`store-body ${tab === 'profile' && !profile ? 'is-single' : ''}`}>
           <nav className="store-tabs" aria-label="Settings sections">
             {TABS.map(([id, label]) => (
               <button key={id} className={`store-tab ${tab === id ? 'is-active' : ''}`} onClick={() => setTab(id)}>
@@ -108,18 +108,14 @@ export function SettingsModal({ code, gameMode, quickDraw, onQuickDrawChange, on
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={quickDraw}
-                  className={`settings-toggle ${quickDraw ? 'is-on' : ''}`}
-                  onClick={() => onQuickDrawChange(!quickDraw)}
+                  aria-checked={dragOnly}
+                  className={`settings-toggle ${dragOnly ? 'is-on' : ''}`}
+                  onClick={() => onDragOnlyChange(!dragOnly)}
                 >
-                  <span className="settings-key">QUICK DRAW (CLICK TO PLAY)</span>
-                  <span className="settings-toggle-state">{quickDraw ? 'ON' : 'OFF'}</span>
+                  <span className="settings-key">DRAG AND DROP ONLY</span>
+                  <span className="settings-toggle-state">{dragOnly ? 'ON' : 'OFF'}</span>
                 </button>
-                <p className="settings-hint">
-                  {quickDraw
-                    ? 'Click a card to play or steal; select a Joker then click an open slot. Drag-and-drop is disabled.'
-                    : 'Drag cards onto a matching rank slot or the discard plaque. Click-to-play is off.'}
-                </p>
+                <p className="settings-hint">OFF: click a card to auto-play, or drag it. ON: cards can only be played by dragging.</p>
               </section>
             )}
 
