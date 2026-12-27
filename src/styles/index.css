@@ -1330,3 +1330,203 @@ input:-webkit-autofill:focus {
   white-space: nowrap;
 }
 .wager-header .store-close { position: absolute; top: 12px; right: 12px; }
+
+/* Squad lobby, spectators, and lightweight comms */
+.lobby-count-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; margin-top: 0.4rem; }
+.lobby-count-row .mode-tab { padding: 0.5rem 0.3rem; font-size: 0.7rem; text-align: center; }
+.lobby-waiting-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.9rem; align-items: start; }
+.lobby-waiting-grid .lobby-compact-section { margin-top: 0; }
+.lobby-invite { display: grid; justify-items: center; gap: 0.2rem; margin-top: 0.35rem; }
+.lobby-spectators { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.lobby-spectator-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid rgba(192, 197, 206, 0.22);
+  background: rgba(255, 255, 255, 0.03);
+  font-family: var(--font-rajdhani);
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.68);
+}
+.lobby-player.is-empty { opacity: 0.55; }
+
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 190px;
+  border: 1px solid rgba(0, 216, 255, 0.24);
+  background: rgba(4, 12, 17, 0.82);
+  box-shadow: inset 0 0 28px rgba(0, 216, 255, 0.06);
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.65rem;
+  border-bottom: 1px solid rgba(0, 216, 255, 0.22);
+  font-family: var(--font-chakra);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  color: #9beeff;
+}
+.chat-head-meta {
+  font-family: var(--font-rajdhani);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.45);
+}
+.chat-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0.4rem 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.chat-empty { margin: auto; font-family: var(--font-rajdhani); font-size: 0.65rem; letter-spacing: 0.25em; color: rgba(255, 255, 255, 0.3); }
+.chat-line { display: flex; align-items: flex-start; gap: 0.4rem; text-align: left; }
+.chat-avatar { width: 22px; height: 22px; flex-shrink: 0; }
+.chat-name { font-family: var(--font-chakra); font-size: 0.68rem; font-weight: 700; color: #e8f9ff; letter-spacing: 0.05em; }
+.chat-tag {
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.25rem;
+  border: 1px solid rgba(0, 216, 255, 0.35);
+  font-family: var(--font-rajdhani);
+  font-size: 0.55rem;
+  letter-spacing: 0.08em;
+  color: #8beeff;
+}
+.chat-line.is-spectator .chat-tag { border-color: rgba(192, 197, 206, 0.3); color: rgba(220, 225, 232, 0.7); }
+.chat-time { margin-left: 0.35rem; font-family: var(--font-rajdhani); font-size: 0.58rem; color: rgba(255, 255, 255, 0.32); }
+.chat-text { margin: 0.05rem 0 0; font-family: var(--font-rajdhani); font-size: 0.76rem; line-height: 1.25; color: rgba(255, 255, 255, 0.82); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-compose { display: flex; gap: 0.35rem; padding: 0.45rem 0.6rem; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid rgba(0, 216, 255, 0.25);
+  background: #061016;
+  color: #e8f6fa;
+  font-family: var(--font-rajdhani);
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+}
+.chat-input:focus { outline: 1px solid rgba(0, 216, 255, 0.6); }
+.chat-send {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid rgba(0, 216, 255, 0.5);
+  background: rgba(0, 130, 155, 0.28);
+  color: #cbf7ff;
+  font-family: var(--font-chakra);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  cursor: pointer;
+}
+.chat-send:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.hud-toggle {
+  padding: 0.28rem 0.55rem;
+  border: 1px solid rgba(0, 216, 255, 0.32);
+  background: rgba(3, 14, 20, 0.75);
+  color: #b8f0ff;
+  font-family: var(--font-rajdhani);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hud-toggle.is-unread { border-color: #ffbe5c; color: #ffd894; }
+.hud-toggle.is-leave { border-color: rgba(255, 130, 120, 0.45); color: #ffc4be; }
+.spectator-badge, .squad-badge {
+  padding: 0.22rem 0.55rem;
+  border: 1px solid rgba(0, 216, 255, 0.32);
+  background: rgba(3, 14, 20, 0.82);
+  font-family: var(--font-rajdhani);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #b8f0ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34vw;
+}
+.spectator-badge { border-color: rgba(192, 197, 206, 0.4); color: #dbe3ea; }
+.squad-hands { display: flex; align-items: flex-start; justify-content: center; gap: 0.7rem; width: 100%; }
+.squad-hand { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.15rem 0.3rem; border: 1px solid transparent; }
+.squad-hand.is-active { border-color: rgba(0, 216, 255, 0.55); }
+.squad-hand-name { font-family: var(--font-rajdhani); font-size: 0.58rem; letter-spacing: 0.1em; color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.squad-hand .card-face, .squad-hand .card-back { width: clamp(24px, 5vh, 42px); height: auto; aspect-ratio: 72 / 102; }
+.squad-hand .card-face { font-size: 0.5rem; }
+.spectator-note { font-family: var(--font-rajdhani); font-size: 0.7rem; letter-spacing: 0.25em; color: rgba(255, 255, 255, 0.4); }
+.spectator-roster, .roster-drawer {
+  position: absolute;
+  top: 3.6rem;
+  left: 0.75rem;
+  z-index: 25;
+  width: min(220px, 32vw);
+  max-height: 56dvh;
+  overflow-y: auto;
+  border: 1px solid rgba(0, 216, 255, 0.26);
+  background: rgba(4, 12, 17, 0.9);
+  box-shadow: 0 0 22px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+.roster-drawer { left: auto; right: 0.75rem; }
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35rem 0.55rem;
+  border-bottom: 1px solid rgba(0, 216, 255, 0.22);
+  font-family: var(--font-chakra);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #9beeff;
+}
+.drawer-close {
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d8f5ff;
+  font-size: 0.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.roster-list { padding: 0.4rem 0.55rem; text-align: left; }
+.roster-head { margin: 0.25rem 0; font-family: var(--font-rajdhani); font-size: 0.62rem; letter-spacing: 0.22em; color: rgba(0, 216, 255, 0.72); }
+.roster-row { display: flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.25rem; border-left: 2px solid transparent; }
+.roster-row.is-active { border-left-color: #00d8ff; background: rgba(0, 216, 255, 0.08); }
+.roster-row.is-spectator { opacity: 0.75; }
+.roster-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-rajdhani); font-size: 0.72rem; color: #e8f6fa; }
+.roster-pts, .roster-tag { font-family: var(--font-rajdhani); font-size: 0.6rem; letter-spacing: 0.08em; color: #9beeff; }
+.roster-tag { color: rgba(220, 225, 232, 0.65); }
+.roster-empty { font-family: var(--font-rajdhani); font-size: 0.62rem; letter-spacing: 0.12em; color: rgba(255, 255, 255, 0.35); }
+.chat-drawer {
+  position: absolute;
+  top: 3.6rem;
+  right: 0.75rem;
+  z-index: 45;
+  width: min(320px, 42vw);
+  height: min(62dvh, 340px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(0, 216, 255, 0.35);
+  background: rgba(4, 12, 17, 0.96);
+  box-shadow: 0 0 28px rgba(0, 0, 0, 0.65);
+}
+.chat-drawer .chat-panel { border: 0; min-height: 0; }
+
+@media (orientation: landscape) and (max-width: 960px), (orientation: landscape) and (max-height: 500px) {
+  .lobby-panel { max-width: 900px; }
+  .lobby-waiting-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 0.5rem; }
+  .lobby-chat { min-height: 165px; max-height: 220px; }
+  .lobby-count-row .mode-tab { padding: 0.25rem 0.2rem; font-size: 0.6rem; }
+  .hud-toggle, .spectator-badge, .squad-badge { padding: 0.15rem 0.35rem; font-size: 0.56rem; }
+  .spectator-roster, .roster-drawer { top: 2.6rem; width: min(185px, 28vw); max-height: 50dvh; }
+  .chat-drawer { top: 2.6rem; width: min(270px, 40vw); height: min(55dvh, 220px); }
+  .squad-hand-name { font-size: 0.5rem; }
+}

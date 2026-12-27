@@ -6,7 +6,7 @@ import { cloudMode, transportLabel } from '../lib/network/transport'
 import { AuthModal } from '../components/modals/AuthModal'
 import { GameTable } from '../features/table/GameTable'
 import { Lobby } from '../features/lobby/Lobby'
-import type { GameAction, Profile, RoomState, Session } from '../types/game'
+import type { GameAction, Profile, RoomState, Session, Seat } from '../types/game'
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
@@ -36,12 +36,13 @@ export default function App() {
 
   useEffect(() => {
     if (!session?.transport) return
-    session.transport.onState((incoming) => {
+    const stop = session.transport.onState((incoming) => {
       if ((roomRef.current?.revision ?? 0) > incoming.revision) return
       roomRef.current = incoming
       setRoom(incoming)
     })
     session.transport.onDisconnect(() => setDisconnected(true))
+    return () => { stop?.() }
   }, [session])
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function App() {
   const commit = useCallback(
     async (action: GameAction) => {
       const current = roomRef.current
-      if (!current) return
+      if (!current || session?.role === 'spectator') return
       if (session?.mode === 'online' && session.transport) {
         const next = session.transport.dispatch(action)
         if (next && (roomRef.current?.revision ?? 0) <= next.revision) {
@@ -98,10 +99,12 @@ export default function App() {
   )
 
   useEffect(() => {
-    if (!session || session.mode !== 'local' || uiBlocked || !room || room.status !== 'playing' || room.turn !== 1) return
+    if (!session || session.role === 'spectator' || !(session.mode === 'local' || session.isHost) || uiBlocked || !room || room.status !== 'playing') return
+    const botSeat = room.players.findIndex((player, index) => player.isBot && index === room.turn) as Seat
+    if (botSeat < 0) return
     // 900ms thinking delay so the opponent's move and animations stay legible.
     const timer = window.setTimeout(() => {
-      const action = botAction(room)
+      const action = botAction(room, botSeat)
       if (action) act(action)
     }, 900)
     return () => window.clearTimeout(timer)
@@ -111,8 +114,9 @@ export default function App() {
 
   // Chip grants changed the room copy; persist the new balance to the profile.
   useEffect(() => {
-    if (!session || !room || !profile) return
-    const chips = room.players[session.seat].chips
+    if (!session || session.role === 'spectator' || !room || !profile) return
+    const chips = room.players[session.seat]?.chips
+    if (chips === undefined) return
     if (chipsRef.current === null || chips === chipsRef.current) {
       chipsRef.current = chips
       return
@@ -135,6 +139,11 @@ export default function App() {
   }
 
   const leave = () => {
+    const current = roomRef.current
+    if (session?.role === 'spectator' && session.spectatorId && current) {
+      if (session.transport) session.transport.dispatch({ type: 'leaveSpectator', id: session.spectatorId })
+      else if (cloudMode) void saveRoom(applyAction(current, { type: 'leaveSpectator', id: session.spectatorId }))
+    }
     session?.transport?.close()
     setSession(null)
     setRoom(null)
@@ -161,12 +170,15 @@ export default function App() {
         <Lobby profile={profile} onProfileChange={changeProfile} onStart={start} />
       ) : (
         <GameTable
-          state={toRoomView(room, session.seat)}
+          state={toRoomView(room, session.role === 'spectator' ? 'spectator' : session.seat)}
           seat={session.seat}
+          role={session.role}
+          chatTransport={session.transport}
+          initialChat={session.chat ?? room.chat}
+          playerId={session.role === 'spectator' && session.spectatorId ? session.spectatorId : session.playerId}
           onAction={act}
           onUiBlockedChange={setUiBlocked}
           onLeave={leave}
-          playerId={session.playerId}
           profile={profile}
           onProfileChange={(next) => { profileRef.current = next; setProfile(next) }}
           onLogout={() => changeProfile(null)}

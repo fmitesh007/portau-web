@@ -3,6 +3,9 @@ export type Suit = 'sun' | 'moon' | 'bloom' | 'core'
 export type NormalRank = 'A' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'J' | 'Q' | 'K'
 export type Rank = NormalRank | 'JOKER'
 export type GameMode = 'standard' | 'blind_hand'
+export type Seat = 0 | 1 | 2 | 3
+export type PlayerCount = 2 | 3 | 4
+export type PlayerRole = 'player' | 'spectator'
 
 export interface Card {
   id: string
@@ -22,7 +25,6 @@ export interface HiddenCard {
 }
 
 export type CardView = Card | HiddenCard
-export type Seat = 0 | 1
 
 export interface Profile {
   id: string
@@ -43,7 +45,28 @@ export interface PlayerIdentity {
   preferredBet?: number
 }
 
+export interface Spectator {
+  id: string
+  name: string
+  profileId?: string
+  glyphId?: string
+  avatarUrl?: string
+  isBot?: boolean
+}
+
+export interface ChatMessage {
+  id: string
+  senderId: string
+  name: string
+  glyphId?: string
+  role: PlayerRole
+  seat?: Seat
+  text: string
+  ts: number
+}
+
 export interface PlayerState extends PlayerIdentity {
+  name: string
   hand: Card[]
   chips: number
 }
@@ -67,30 +90,40 @@ export interface RoomState {
   isPublic?: boolean
   bet: number
   chipsSettled?: boolean
-  players: [PlayerState, PlayerState]
+  playerCount: PlayerCount
+  players: PlayerState[]
+  spectators: Spectator[]
   board: (Card | null)[]
   deck: Card[]
   discardPile?: Card[]
-  scores: [number, number]
+  scores: number[]
   // Single-card trades remaining in each seat's current turn (4 each).
-  tradesLeft: [number, number]
+  draws: number[]
   // Cards drawn by each player during the current turn; these cannot be traded again this turn.
-  drawnThisTurn?: [string[], string[]]
+  drawnThisTurn: string[][]
   turn: Seat
   status: 'waiting' | 'playing' | 'finished'
   winner: Seat | null
+  winningSeats?: Seat[]
   revision: number
   scoreEvent: ScoreEvent | null
-  // Keyed by `<profileId-or-guest>:<seat>`; both keys present starts the next round.
+  // Keyed by `<profileId-or-guest>:<seat>`; all seats present starts the next round.
   rematchVotes?: Record<string, boolean>
+  // Last 40 messages for late joiners; live transport is Broadcast / P2P relay.
+  chat?: ChatMessage[]
 }
 
 // What a viewer is allowed to render. Opponent hands may be redacted.
-export type RoomView = Omit<RoomState, 'players'> & { players: [PlayerView, PlayerView] }
+export type RoomView = Omit<RoomState, 'players'> & {
+  players: PlayerView[]
+  spectatorMode?: boolean
+}
 
 export type GameAction =
-  | { type: 'join'; seat: Seat; name: string }
+  | { type: 'join'; seat: Seat; name: string; profileId?: string; glyphId?: string; avatarUrl?: string; chips?: number; isBot?: boolean; preferredBet?: number }
   | { type: 'joinP2P'; seat: Seat; name: string; profileId?: string; glyphId?: string; avatarUrl?: string; chips: number; bet?: number }
+  | { type: 'joinSpectator'; spectator: Spectator }
+  | { type: 'leaveSpectator'; id: string }
   | { type: 'play'; seat: Seat; cardId: string; slot: number }
   | { type: 'trade'; seat: Seat; cardId: string }
   | { type: 'tradeAll'; seat: Seat }
@@ -102,7 +135,10 @@ export type GameAction =
 export interface GameTransport {
   dispatch: (action: GameAction) => RoomState | null
   setState?: (state: RoomState) => void
-  onState: (handler: (state: RoomState) => void) => void
+  sendChat?: (msg: ChatMessage) => void
+  recentChat?: ChatMessage[]
+  onState: (handler: (state: RoomState) => void) => (() => void) | void
+  onChat?: (handler: (msg: ChatMessage) => void) => (() => void) | void
   onDisconnect: (handler: () => void) => void
   close: () => void
 }
@@ -115,6 +151,10 @@ export interface Session {
   mode: PlayMode
   name: string
   playerId: string
+  role: PlayerRole
+  spectatorId?: string
+  isHost?: boolean
+  chat?: ChatMessage[]
   baseRevision?: number
   transport?: GameTransport
 }

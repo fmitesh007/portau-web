@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { RANKS, STARTING_CHIPS, TRADES_PER_TURN, isJoker, playableCards, rankIndex, scoreForSlot, visibleCards } from '../../lib/game/cards'
-import type { GameAction, Profile, RoomView, ScoreEvent, Seat } from '../../types/game'
+import type { ChatMessage, GameAction, GameTransport, PlayerRole, Profile, RoomView, ScoreEvent, Seat, Spectator } from '../../types/game'
 import { AvatarFrame } from '../../components/ui/AvatarFrame'
 import { Card } from '../../components/ui/Card'
+import { ChatPanel, useRoomChat } from '../../components/ui/ChatPanel'
 import { ChipStoreModal } from '../../components/modals/ChipStoreModal'
 import { DiamondSlot } from '../../components/ui/DiamondSlot'
 import { FullscreenButton } from '../../components/ui/FullscreenButton'
@@ -18,6 +19,9 @@ type Props = {
   onUiBlockedChange?: (blocked: boolean) => void
   onLeave: () => void
   playerId: string
+  role?: PlayerRole
+  chatTransport?: GameTransport
+  initialChat?: ChatMessage[]
   profile?: Profile | null
   onProfileChange?: (profile: Profile) => void
   onLogout?: () => void
@@ -78,7 +82,32 @@ function PlayerHud({ points, status, active, variant, name, position, glyphId, a
   )
 }
 
-export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected }: Props) {
+function RosterList({ state }: { state: RoomView }) {
+  const spectators: Spectator[] = state.spectators ?? []
+  return (
+    <div className="roster-list">
+      <p className="roster-head">PLAYERS ({state.players.length})</p>
+      {state.players.map((player, index) => (
+        <div key={index} className={`roster-row ${state.status === 'playing' && state.turn === index ? 'is-active' : ''}`}>
+          <AvatarFrame variant={index === 0 ? 'cyan' : 'silver'} className="h-6 w-6" glyphId={player.glyphId} avatarUrl={player.avatarUrl} />
+          <span className="roster-name">{player.name || 'WAITING...'}</span>
+          <span className="roster-pts">{state.scores[index] ?? 0} PTS</span>
+        </div>
+      ))}
+      <p className="roster-head">SPECTATORS ({spectators.length})</p>
+      {spectators.length === 0 && <p className="roster-empty">NO SPECTATORS</p>}
+      {spectators.map((item) => (
+        <div key={item.id} className="roster-row is-spectator">
+          <AvatarFrame variant="silver" className="h-6 w-6" glyphId={item.glyphId} avatarUrl={item.avatarUrl} />
+          <span className="roster-name">{item.name}</span>
+          <span className="roster-tag">SPECTATOR</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected }: Props) {
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null)
   const [discardOver, setDiscardOver] = useState(false)
   const [showStore, setShowStore] = useState(false)
@@ -93,8 +122,17 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [discardBurst, setDiscardBurst] = useState<number | null>(null)
   const [dragOnly, setDragOnly] = useState(() => localStorage.getItem('portau.dragOnly') === 'true')
   const [discardInvalid, setDiscardInvalid] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [rosterOpen, setRosterOpen] = useState(false)
+  const [seenChat, setSeenChat] = useState(() => initialChat?.length ?? 0)
+
+  const isSpectator = role === 'spectator' || Boolean(state.spectatorMode)
+  const chatName = profile?.username || (isSpectator ? 'SPECTATOR' : 'TENNO')
+  const { messages: chatMessages, send: sendChat } = useRoomChat(state.code, chatTransport, initialChat)
+  const unreadChat = chatOpen ? 0 : Math.max(0, chatMessages.length - seenChat)
 
   useEffect(() => { localStorage.removeItem('portau.quickDraw') }, [])
+  useEffect(() => { if (chatOpen) setSeenChat(chatMessages.length) }, [chatOpen, chatMessages.length])
 
   const invalidTimer = useRef<number | undefined>(undefined)
   const flashTimer = useRef<number | undefined>(undefined)
@@ -130,17 +168,20 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   }, [state.scoreEvent?.token])
 
   const opponent = (1 - seat) as Seat
-  const myTurn = state.status === 'playing' && state.turn === seat
+  const count = state.players.length
+  const myTurn = !isSpectator && state.status === 'playing' && state.turn === seat
   const opponentActive = state.status === 'playing' && state.turn === opponent
   const canAct = myTurn && !uiBlocked
-  const chips = state.players[seat].chips ?? STARTING_CHIPS
+  const chips = state.players[seat]?.chips ?? STARTING_CHIPS
   const stake = Math.max(0, Math.floor(state.bet ?? 0))
   const canRematch = chips >= stake
-  const hand = visibleCards(state.players[seat].hand)
-  const opponentHand = state.players[opponent].hand
+  const hand = isSpectator ? [] : visibleCards(state.players[seat]?.hand ?? [])
+  const opponentHand = state.players[opponent]?.hand ?? []
+  const handSeats = state.players.map((_, index) => index as Seat).filter((index) => isSpectator || index !== seat)
+  const playerNames = state.players.map((player) => player.name || 'AWAITING TENNO')
   const playable = playableCards(hand, state.board)
   const fresh = state.drawnThisTurn?.[seat] ?? []
-  const tradesLeft = state.tradesLeft?.[seat] ?? TRADES_PER_TURN
+  const tradesLeft = state.draws?.[seat] ?? TRADES_PER_TURN
   const canTrade = myTurn && state.scores[seat] >= 1 && tradesLeft > 0
   const isUntradable = (cardId: string) => !canTrade || fresh.includes(cardId)
   const canTradeCard = (cardId: string) => canTrade && !fresh.includes(cardId)
@@ -278,85 +319,120 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     <main className="table-root">
       <TableEnvironment />
 
-      <PlayerHud
-        points={state.scores[opponent]}
-        status={state.status === 'finished' ? 'FINISHED' : opponentActive ? 'PLAYING' : 'WAITING'}
-        active={opponentActive}
-        variant="silver"
-        name={state.players[opponent].name || 'AWAITING RIVAL'}
-        position="top-3"
-        glyphId={state.players[opponent].glyphId}
-        avatarUrl={state.players[opponent].avatarUrl}
-      />
-      <PlayerHud
-        points={state.scores[seat]}
-        status={state.status === 'finished' ? 'FINISHED' : myTurn ? 'PLAYING' : 'WAITING'}
-        active={myTurn}
-        variant="cyan"
-        position="bottom-3"
-        glyphId={state.players[seat].glyphId ?? profile?.glyphId}
-        avatarUrl={state.players[seat].avatarUrl ?? profile?.avatarUrl}
-      />
+      {count === 2 && !isSpectator && (
+        <>
+          <PlayerHud
+            points={state.scores[opponent] ?? 0}
+            status={state.status === 'finished' ? 'FINISHED' : opponentActive ? 'PLAYING' : 'WAITING'}
+            active={opponentActive}
+            variant="silver"
+            name={state.players[opponent]?.name || 'AWAITING RIVAL'}
+            position="top-3"
+            glyphId={state.players[opponent]?.glyphId}
+            avatarUrl={state.players[opponent]?.avatarUrl}
+          />
+          <PlayerHud
+            points={state.scores[seat] ?? 0}
+            status={state.status === 'finished' ? 'FINISHED' : myTurn ? 'PLAYING' : 'WAITING'}
+            active={myTurn}
+            variant="cyan"
+            position="bottom-3"
+            glyphId={state.players[seat]?.glyphId ?? profile?.glyphId}
+            avatarUrl={state.players[seat]?.avatarUrl ?? profile?.avatarUrl}
+          />
+        </>
+      )}
 
       <div className="table-grid-compact relative z-10 mx-auto grid h-full w-full max-w-[177.78vh] grid-rows-[13%_17%_31%_25%_14%] px-[2.5%]">
         {/* Top HUD */}
         <div className="grid grid-cols-3 items-start pt-3">
-          <div />
+          <div className="flex items-center gap-2">
+            {isSpectator && <span className="spectator-badge">SPECTATING — {playerNames.join(' vs ')}</span>}
+            {count > 2 && !isSpectator && <span className="squad-badge">{count}P SQUAD FFA</span>}
+          </div>
           <div className="flex flex-col items-center gap-1">
             <p className="font-rajdhani text-[11px] tracking-[0.4em] text-cyan-200/70">ROOM {state.code}</p>
             <p className="font-rajdhani text-[10px] tracking-[0.25em] text-amber-200/70">STAKE: ◇ {stake.toLocaleString()}</p>
-            {stake > 0 && <p className="font-rajdhani text-[10px] tracking-[0.25em] text-cyan-200/70">POT: ◇ {(stake * 2).toLocaleString()}</p>}
+            {stake > 0 && <p className="font-rajdhani text-[10px] tracking-[0.25em] text-cyan-200/70">POT: ◇ {(stake * count).toLocaleString()}</p>}
             <p className={`font-chakra text-sm font-bold tracking-[0.25em] ${myTurn ? 'text-cyan-200' : 'text-white/40'}`}>
-              {state.status === 'waiting' ? 'WAITING FOR RIVAL' : myTurn ? 'YOUR TURN' : 'RIVAL TURN'}
+              {state.status === 'waiting' ? 'WAITING FOR RIVAL' : myTurn ? 'YOUR TURN' : isSpectator ? 'SPECTATING' : 'RIVAL TURN'}
             </p>
           </div>
 
           <div className="flex items-center justify-end gap-2">
-            <div className="relative flex items-center">
-              <button
-                className={`currency-pill currency-trigger ${chipPulse ? 'is-chip-gain' : ''}`}
-                onClick={() => setShowStore(true)}
-                aria-label="Open chip store"
-              >
-                <svg viewBox="0 0 24 24" className="h-5 w-5 text-cyan-300 drop-shadow-[0_0_6px_#00d8ff]" fill="currentColor" aria-hidden="true">
-                  <path d="M12 1 22 12 12 23 2 12Z" opacity="0.85" />
-                  <path d="M12 5 18 12 12 19 6 12Z" fill="#0b2027" />
-                </svg>
-                <RollingChips value={chips} />
-                <span className="chip-add-icon" aria-hidden="true">+</span>
+            {!isSpectator && (
+              <div className="relative flex items-center">
+                <button
+                  className={`currency-pill currency-trigger ${chipPulse ? 'is-chip-gain' : ''}`}
+                  onClick={() => setShowStore(true)}
+                  aria-label="Open chip store"
+                >
+                  <svg viewBox="0 0 24 24" className="h-5 w-5 text-cyan-300 drop-shadow-[0_0_6px_#00d8ff]" fill="currentColor" aria-hidden="true">
+                    <path d="M12 1 22 12 12 23 2 12Z" opacity="0.85" />
+                    <path d="M12 5 18 12 12 19 6 12Z" fill="#0b2027" />
+                  </svg>
+                  <RollingChips value={chips} />
+                  <span className="chip-add-icon" aria-hidden="true">+</span>
+                </button>
+                <AnimatePresence>
+                  {chipGain && (
+                    <motion.span
+                      key={chipGain.token}
+                      initial={{ opacity: 0, y: 10, scale: 0.8 }}
+                      animate={{ opacity: 1, y: -22, scale: 1.1 }}
+                      exit={{ opacity: 0, y: -40 }}
+                      className="chip-gain-float"
+                    >
+                      +{chipGain.amount.toLocaleString()}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+            <button
+              className={`hud-toggle ${unreadChat > 0 ? 'is-unread' : ''}`}
+              onClick={() => { setRosterOpen(false); setChatOpen((open) => !open) }}
+              aria-label="Toggle chat"
+            >
+              CHAT{unreadChat > 0 ? ` (${unreadChat})` : ''}
+            </button>
+            {!isSpectator && (
+              <button className="hud-toggle" onClick={() => { setChatOpen(false); setRosterOpen((open) => !open) }} aria-label="Toggle player and spectator list">
+                SPECTATORS: {state.spectators?.length ?? 0}
               </button>
-              <AnimatePresence>
-                {chipGain && (
-                  <motion.span
-                    key={chipGain.token}
-                    initial={{ opacity: 0, y: 10, scale: 0.8 }}
-                    animate={{ opacity: 1, y: -22, scale: 1.1 }}
-                    exit={{ opacity: 0, y: -40 }}
-                    className="chip-gain-float"
-                  >
-                    +{chipGain.amount.toLocaleString()}
-                  </motion.span>
-                )}
-              </AnimatePresence>
-            </div>
-            <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings">⚙</button>
+            )}
+            {isSpectator && <button className="hud-toggle is-leave" onClick={onLeave}>LEAVE SPECTATE</button>}
+            {!isSpectator && <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings">⚙</button>}
             <FullscreenButton />
           </div>
         </div>
 
         {/* Opponent hand, above the top rail. */}
         <div className="opponent-hand flex items-center justify-center gap-1">
-          {opponentHand.map((card, index) => (
-            <motion.div
-              key={card.id}
-              initial={{ y: -50, opacity: 0, rotate: 0 }}
-              animate={{ y: 0, opacity: 1, rotate: (index - (opponentHand.length - 1) / 2) * 2.5 }}
-              transition={{ delay: index * 0.06, type: 'spring', stiffness: 220, damping: 20 }}
-              className="scale-90"
-            >
-              <Card card={card} small />
-            </motion.div>
-          ))}
+          {count === 2 && !isSpectator ? (
+            opponentHand.map((card, index) => (
+              <motion.div
+                key={card.id}
+                initial={{ y: -50, opacity: 0, rotate: 0 }}
+                animate={{ y: 0, opacity: 1, rotate: (index - (opponentHand.length - 1) / 2) * 2.5 }}
+                transition={{ delay: index * 0.06, type: 'spring', stiffness: 220, damping: 20 }}
+                className="scale-90"
+              >
+                <Card card={card} small />
+              </motion.div>
+            ))
+          ) : (
+            <div className="squad-hands">
+              {handSeats.map((handSeat) => (
+                <div key={handSeat} className={`squad-hand ${state.status === 'playing' && state.turn === handSeat ? 'is-active' : ''}`}>
+                  <span className="squad-hand-name">P{handSeat + 1} · {state.players[handSeat]?.name || 'WAITING'} · {state.scores[handSeat] ?? 0} PTS</span>
+                  <div className="flex items-center justify-center gap-0.5">
+                    {(state.players[handSeat]?.hand ?? []).map((card) => <Card key={card.id} card={card} small />)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Center track */}
@@ -397,44 +473,51 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         </div>
 
         {/* Player hand */}
-        <div className="flex items-end justify-center pb-1">
-          <AnimatePresence mode="popLayout">
-            {hand.map((card, index) => {
-              const targetSlot = isJoker(card) ? bestOpenSlot : rankIndex(card.rank)
-              return (
-                <motion.div
-                  key={card.id}
-                  layout
-                  initial={{ opacity: 0, x: 0, y: 140, scale: 0.4, rotate: 0 }}
-                  animate={{ opacity: 1, x: 0, y: isUntradable(card.id) ? 4 : 0, scale: 1, rotate: fanAngle(index, hand.length) }}
-                  exit={{ opacity: 0, y: -60, scale: 0.6 }}
-                  transition={{ delay: index * 0.06, type: 'spring', stiffness: 260, damping: 22 }}
-                  style={{ zIndex: index }}
-                  className={`hand-card ${index ? '-ml-1' : ''} ${canAct ? 'cursor-grab active:cursor-grabbing' : ''}`}
-                >
-                  <Card
-                    card={card}
-                    interactive={canAct}
-                    dragging={drag?.cardId === card.id}
-                    fresh={fresh.includes(card.id)}
-                    untradable={isUntradable(card.id)}
-                    onPointerDown={(event) => startPointerDrag(event, card.id)}
-                    onClick={() => {
-                      if (dragOnly || suppressClick.current || !canAct) return
-                      if (targetSlot === null || targetSlot < 0) return
-                      play(card.id, targetSlot)
-                    }}
-                  />
-                </motion.div>
-              )
-            })}
-          </AnimatePresence>
-        </div>
+        {!isSpectator ? (
+          <div className="flex items-end justify-center pb-1">
+            <AnimatePresence mode="popLayout">
+              {hand.map((card, index) => {
+                const targetSlot = isJoker(card) ? bestOpenSlot : rankIndex(card.rank)
+                return (
+                  <motion.div
+                    key={card.id}
+                    layout
+                    initial={{ opacity: 0, x: 0, y: 140, scale: 0.4, rotate: 0 }}
+                    animate={{ opacity: 1, x: 0, y: isUntradable(card.id) ? 4 : 0, scale: 1, rotate: fanAngle(index, hand.length) }}
+                    exit={{ opacity: 0, y: -60, scale: 0.6 }}
+                    transition={{ delay: index * 0.06, type: 'spring', stiffness: 260, damping: 22 }}
+                    style={{ zIndex: index }}
+                    className={`hand-card ${index ? '-ml-1' : ''} ${canAct ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                  >
+                    <Card
+                      card={card}
+                      interactive={canAct}
+                      dragging={drag?.cardId === card.id}
+                      fresh={fresh.includes(card.id)}
+                      untradable={isUntradable(card.id)}
+                      onPointerDown={(event) => startPointerDrag(event, card.id)}
+                      onClick={() => {
+                        if (dragOnly || suppressClick.current || !canAct) return
+                        if (targetSlot === null || targetSlot < 0) return
+                        play(card.id, targetSlot)
+                      }}
+                    />
+                  </motion.div>
+                )
+              })}
+            </AnimatePresence>
+          </div>
+        ) : (
+          <div className="flex items-end justify-center">
+            <p className="spectator-note">SPECTATOR VIEW · READ ONLY</p>
+          </div>
+        )}
 
       </div>
 
       {/* Bottom-right discard / trade cluster */}
-      <div className="trade-cluster">
+      {!isSpectator && (
+        <div className="trade-cluster">
         <motion.div
           data-discard-zone="true"
           className={`discard-plaque relative ${discardHighlighted ? 'is-over' : ''} ${discardInvalid ? 'is-invalid' : ''} ${canTrade ? '' : 'is-disabled'}`}
@@ -483,7 +566,61 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         >
           PASS TURN
         </button>
-      </div>
+        </div>
+      )}
+
+      {isSpectator && (
+        <div className="spectator-roster">
+          <RosterList state={state} />
+        </div>
+      )}
+
+      <AnimatePresence>
+        {rosterOpen && !isSpectator && (
+          <motion.div
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 20 }}
+            className="roster-drawer"
+          >
+            <div className="drawer-head">
+              <span>LOBBY ROSTER</span>
+              <button className="drawer-close" onClick={() => setRosterOpen(false)} aria-label="Close roster">✕</button>
+            </div>
+            <RosterList state={state} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {chatOpen && (
+          <motion.div
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            className="chat-drawer"
+          >
+            <div className="drawer-head">
+              <span>COMMS</span>
+              <button className="drawer-close" onClick={() => setChatOpen(false)} aria-label="Close chat">✕</button>
+            </div>
+            <ChatPanel
+              messages={chatMessages}
+              onSend={(text) => sendChat(text, {
+                senderId: playerId,
+                name: chatName,
+                glyphId: profile?.glyphId,
+                role: isSpectator ? 'spectator' : 'player',
+                seat: isSpectator ? undefined : seat,
+              })}
+              name={chatName}
+              glyphId={profile?.glyphId}
+              role={isSpectator ? 'spectator' : 'player'}
+              seat={isSpectator ? undefined : seat}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {dragCard && (
@@ -518,19 +655,21 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           >
             <motion.div initial={{ scale: 0.85, y: 20 }} animate={{ scale: 1, y: 0 }} className="panel-frame p-5 text-center sm:p-10">
               <p className="font-rajdhani text-xs tracking-[0.5em] text-cyan-300/70">MATCH COMPLETE</p>
-              <h2 className={`mt-2 font-chakra text-3xl font-bold tracking-[0.2em] sm:text-5xl ${state.winner === seat ? 'text-cyan-200' : state.winner === null ? 'text-white' : 'text-red-300'}`}>
-                {state.winner === null ? 'DRAW' : state.winner === seat ? 'VICTORY' : 'DEFEAT'}
+              <h2 className={`mt-2 font-chakra text-3xl font-bold tracking-[0.2em] sm:text-5xl ${state.winner === seat && !isSpectator ? 'text-cyan-200' : state.winner === null ? 'text-white' : 'text-red-300'}`}>
+                {state.winner === null ? 'DRAW' : isSpectator ? `WINNER: ${state.players[state.winner]?.name ?? 'TENNO'}` : state.winner === seat ? 'VICTORY' : 'DEFEAT'}
               </h2>
-              <p className="mt-3 font-rajdhani tracking-widest text-white/60">FINAL SCORE {state.scores[0]} — {state.scores[1]}</p>
-              {!canRematch && <p className="mt-3 font-rajdhani text-sm text-amber-200/80">Not enough chips for this room&apos;s stake</p>}
-              <button
-                className="action-button mt-7 w-full"
-                disabled={(isOnline && rematchVoted) || !canRematch}
-                onClick={requestRematch}
-              >
-                {isOnline && rematchVoted ? 'WAITING FOR OPPONENT...' : 'REMATCH (SAME ROOM)'}
-              </button>
-              <button className="ghost-button mt-3 w-full" onClick={onLeave}>LEAVE TO LOBBY</button>
+              <p className="mt-3 font-rajdhani tracking-widest text-white/60">FINAL SCORE {state.scores.join(' — ')}</p>
+              {!isSpectator && !canRematch && <p className="mt-3 font-rajdhani text-sm text-amber-200/80">Not enough chips for this room&apos;s stake</p>}
+              {!isSpectator && (
+                <button
+                  className="action-button mt-7 w-full"
+                  disabled={(isOnline && rematchVoted) || !canRematch}
+                  onClick={requestRematch}
+                >
+                  {isOnline && rematchVoted ? 'WAITING FOR OPPONENT...' : 'REMATCH (SAME ROOM)'}
+                </button>
+              )}
+              <button className="ghost-button mt-3 w-full" onClick={onLeave}>{isSpectator ? 'LEAVE SPECTATE' : 'LEAVE TO LOBBY'}</button>
             </motion.div>
           </motion.div>
         )}

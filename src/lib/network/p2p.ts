@@ -1,17 +1,21 @@
 import { Peer, type DataConnection } from 'peerjs'
-import { applyAction, createRoom, makeCode, reconcileBet } from '../game/cards'
-import type { GameAction, GameMode, GameTransport, PlayerIdentity, RoomState } from '../../types/game'
+import { applyAction, createRoom, makeCode, MAX_CHAT_MESSAGES, reconcileBet, reconcileBetMulti } from '../game/cards'
+import type { ChatMessage, GameAction, GameMode, GameTransport, PlayerIdentity, PlayerRole, RoomState, Seat, Spectator } from '../../types/game'
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
 export const PEER_ID_UNAVAILABLE = 'Peer ID unavailable'
 const MATCH_JOIN_FAILED = 'Could not join match, try again'
 
 type HelloMessage = PlayerIdentity & { type: 'hello'; name: string; chips: number; preferredBet: number }
+type JoinMetadata = PlayerIdentity & { kind?: 'player' | 'spectator'; spectatorId?: string; preferredBet?: number }
+type Owner = { role: PlayerRole; seat?: Seat; spectatorId?: string }
 type WireMessage =
   | { type: 'state'; state: RoomState }
   | { type: 'start'; state: RoomState }
+  | { type: 'welcome'; state: RoomState; role: PlayerRole; seat: Seat | null; spectatorId?: string; chat: ChatMessage[] }
   | HelloMessage
   | { type: 'action'; action: GameAction }
+  | { type: 'chat'; msg: ChatMessage }
   | { type: 'error'; message: string }
 
 const isWireMessage = (value: unknown): value is WireMessage => {
@@ -19,19 +23,31 @@ const isWireMessage = (value: unknown): value is WireMessage => {
   const message = value as Record<string, unknown>
   return message.type === 'state'
     || message.type === 'start'
+    || message.type === 'welcome'
     || message.type === 'hello'
     || message.type === 'action'
+    || message.type === 'chat'
     || (message.type === 'error' && typeof message.message === 'string')
 }
 
 const isHelloMessage = (value: unknown): value is HelloMessage =>
   isWireMessage(value) && value.type === 'hello' && typeof value.name === 'string' && typeof value.chips === 'number'
 
-class P2PTransport implements GameTransport {
-  private connection: DataConnection | null = null
-  private state: RoomState | null
+const isChatMessage = (value: unknown): value is ChatMessage => {
+  if (!value || typeof value !== 'object') return false
+  const msg = value as Record<string, unknown>
+  return typeof msg.id === 'string' && typeof msg.text === 'string' && typeof msg.ts === 'number'
+    && (msg.role === 'player' || msg.role === 'spectator')
+}
+
+export class P2PTransport implements GameTransport {
+  private readonly connections = new Map<string, DataConnection>()
+  private readonly owners = new Map<string, Owner>()
   private readonly stateHandlers = new Set<(state: RoomState) => void>()
+  private readonly chatHandlers = new Set<(msg: ChatMessage) => void>()
   private readonly disconnectHandlers = new Set<() => void>()
+  private state: RoomState | null
+  private chat: ChatMessage[] = []
   private closed = false
 
   constructor(
@@ -48,12 +64,18 @@ class P2PTransport implements GameTransport {
     return this.state
   }
 
-  attach(connection: DataConnection): void {
-    if (this.connection && this.connection !== connection) connection.close()
-    this.connection = connection
-    connection.on('data', (data: unknown) => this.receive(data))
-    connection.on('close', () => this.notifyDisconnect())
-    connection.on('error', () => this.notifyDisconnect())
+  get recentChat(): ChatMessage[] {
+    return this.chat
+  }
+
+  attach(connection: DataConnection, owner: Owner): void {
+    const key = connection.peer
+    this.connections.get(key)?.close()
+    this.connections.set(key, connection)
+    this.owners.set(key, owner)
+    connection.on('data', (data: unknown) => this.receive(data, key))
+    connection.on('close', () => this.forget(key))
+    connection.on('error', () => this.forget(key))
   }
 
   setState(state: RoomState): void {
@@ -70,13 +92,34 @@ class P2PTransport implements GameTransport {
       this.setState(next)
       return next
     }
-    if (this.connection?.open) this.connection.send({ type: 'action', action })
+    const connection = this.connections.values().next().value
+    if (connection?.open) connection.send({ type: 'action', action })
     return null
   }
 
-  onState(handler: (state: RoomState) => void): void {
+  seedChat(messages: ChatMessage[]): void {
+    this.chat = messages.filter(isChatMessage).slice(-MAX_CHAT_MESSAGES)
+  }
+
+  sendChat(msg: ChatMessage): void {
+    if (this.closed || !isChatMessage(msg)) return
+    this.pushChat(msg)
+    if (this.role === 'host') this.broadcast({ type: 'chat', msg })
+    else {
+      const connection = this.connections.values().next().value
+      if (connection?.open) connection.send({ type: 'chat', msg })
+    }
+  }
+
+  onState(handler: (state: RoomState) => void): () => void {
     this.stateHandlers.add(handler)
     if (this.state) handler(this.state)
+    return () => this.stateHandlers.delete(handler)
+  }
+
+  onChat(handler: (msg: ChatMessage) => void): () => void {
+    this.chatHandlers.add(handler)
+    return () => this.chatHandlers.delete(handler)
   }
 
   onDisconnect(handler: () => void): void {
@@ -86,24 +129,62 @@ class P2PTransport implements GameTransport {
   close(): void {
     if (this.closed) return
     this.closed = true
-    this.connection?.close()
+    for (const connection of this.connections.values()) connection.close()
+    this.connections.clear()
+    this.owners.clear()
     this.peer.destroy()
     this.stateHandlers.clear()
+    this.chatHandlers.clear()
     this.disconnectHandlers.clear()
   }
 
-  private receive(data: unknown): void {
+  private receive(data: unknown, key: string): void {
     if (!isWireMessage(data) || this.closed) return
     if (data.type === 'state') {
       this.state = data.state
       this.emitState(data.state)
       return
     }
-    if (data.type === 'action' && this.role === 'host') this.dispatch(data.action)
+    if (data.type === 'chat' && isChatMessage(data.msg)) {
+      this.pushChat(data.msg)
+      if (this.role === 'host') this.broadcast({ type: 'chat', msg: data.msg }, key)
+      return
+    }
+    if (data.type === 'action' && this.role === 'host' && this.state) {
+      const owner = this.owners.get(key)
+      const action = data.action
+      if (owner?.role === 'spectator') {
+        if (action.type !== 'leaveSpectator' || action.id !== owner.spectatorId) return
+      } else if (owner?.role === 'player') {
+        if ('seat' in action && action.seat !== owner.seat) return
+      } else return
+      this.dispatch(action)
+    }
   }
 
-  private broadcast(message: WireMessage): void {
-    if (this.connection?.open) this.connection.send(message)
+  private pushChat(msg: ChatMessage): void {
+    if (this.chat.some((item) => item.id === msg.id)) return
+    this.chat = [...this.chat, msg].slice(-MAX_CHAT_MESSAGES)
+    for (const handler of this.chatHandlers) handler(msg)
+  }
+
+  private broadcast(message: WireMessage, excludeKey?: string): void {
+    for (const [key, connection] of this.connections) {
+      if (key !== excludeKey && connection.open) connection.send(message)
+    }
+  }
+
+  private forget(key: string): void {
+    const owner = this.owners.get(key)
+    this.connections.delete(key)
+    this.owners.delete(key)
+    if (!owner || this.closed || this.role !== 'host' || !this.state) return
+    if (owner.role === 'spectator' && owner.spectatorId) {
+      const next = applyAction(this.state, { type: 'leaveSpectator', id: owner.spectatorId })
+      if (next !== this.state) this.setState(next)
+    } else if (owner.role === 'player' && this.state.status === 'playing') {
+      this.notifyDisconnect()
+    }
   }
 
   private emitState(state: RoomState): void {
@@ -136,8 +217,7 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
   }
 
   peer.on('connection', (connection) => {
-    const identity = (connection.metadata ?? {}) as Partial<PlayerIdentity>
-    const current = transport.currentState
+    const metadata = (connection.metadata ?? {}) as Partial<JoinMetadata>
     const reject = (message: string) => {
       const done = () => {
         connection.send({ type: 'error', message })
@@ -146,28 +226,44 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
       if (connection.open) done()
       else connection.once('open', done)
     }
-    if (!current || current.players[1].name) {
-      reject(ROOM_NOT_FOUND)
-      return
-    }
-    const chips = identity.chips ?? current.players[1].chips
-    const bet = reconcileBet(current.bet, current.players[0].chips, identity.preferredBet ?? current.bet, chips)
-    const joined = applyAction(current, {
-      type: 'joinP2P',
-      seat: 1,
-      name: identity.name?.trim() || 'TENNO',
-      profileId: identity.profileId,
-      glyphId: identity.glyphId,
-      avatarUrl: identity.avatarUrl,
-      chips,
-      bet,
-    })
-    if (joined === current) {
-      reject(ROOM_NOT_FOUND)
-      return
-    }
+
     const ready = () => {
-      transport.attach(connection)
+      const current = transport.currentState
+      if (!current) { reject(ROOM_NOT_FOUND); return }
+      const freeSeat = current.players.findIndex((player) => !player.name) as Seat
+      const asSpectator = metadata.kind === 'spectator' || freeSeat < 0 || current.status !== 'waiting'
+      if (asSpectator) {
+        const spectatorId = metadata.spectatorId || connection.peer
+        const spectator: Spectator = {
+          id: spectatorId,
+          name: metadata.name?.trim() || 'SPECTATOR',
+          profileId: metadata.profileId,
+          glyphId: metadata.glyphId,
+          avatarUrl: metadata.avatarUrl,
+        }
+        const joined = applyAction(current, { type: 'joinSpectator', spectator })
+        if (joined === current) { reject(ROOM_NOT_FOUND); return }
+        transport.attach(connection, { role: 'spectator', spectatorId })
+        connection.send({ type: 'welcome', state: joined, role: 'spectator', seat: null, spectatorId, chat: transport.recentChat })
+        transport.setState(joined)
+        return
+      }
+
+      const chips = Math.max(0, Math.floor(metadata.chips ?? current.players[freeSeat].chips))
+      const bet = reconcileBetMulti([...current.players.filter((player) => player.name), { chips }], metadata.preferredBet ?? current.bet)
+      const joined = applyAction(current, {
+        type: 'joinP2P',
+        seat: freeSeat,
+        name: metadata.name?.trim() || 'TENNO',
+        profileId: metadata.profileId,
+        glyphId: metadata.glyphId,
+        avatarUrl: metadata.avatarUrl,
+        chips,
+        bet,
+      })
+      if (joined === current) { reject(ROOM_NOT_FOUND); return }
+      transport.attach(connection, { role: 'player', seat: freeSeat })
+      connection.send({ type: 'welcome', state: joined, role: 'player', seat: freeSeat, chat: transport.recentChat })
       transport.setState(joined)
     }
     if (connection.open) ready()
@@ -179,11 +275,12 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
 
 export async function joinP2P(
   id: string,
-  identity: PlayerIdentity,
-  timeoutMs = 6000,
-): Promise<{ transport: P2PTransport; state: RoomState }> {
+  identity: PlayerIdentity & { preferredBet?: number },
+  options: { timeoutMs?: number; asSpectator?: boolean } = {},
+): Promise<{ transport: P2PTransport; state: RoomState; role: PlayerRole; seat: Seat | null; spectatorId?: string; chat: ChatMessage[] }> {
   const peer = new Peer()
   const transport = new P2PTransport(peer, null, 'joiner')
+  const timeoutMs = options.timeoutMs ?? 6000
 
   return new Promise((resolve, reject) => {
     let settled = false
@@ -196,22 +293,31 @@ export async function joinP2P(
     }
     const timer = window.setTimeout(() => fail(new Error(ROOM_NOT_FOUND)), timeoutMs)
 
-    peer.once('error', (error) => {
-      fail(isErrorType(error, 'peer-unavailable') ? new Error(ROOM_NOT_FOUND) : new Error(ROOM_NOT_FOUND))
-    })
+    peer.once('error', () => fail(new Error(ROOM_NOT_FOUND)))
     peer.once('open', () => {
-      const connection = peer.connect(id, { reliable: true, metadata: identity })
-      transport.attach(connection)
+      const metadata: JoinMetadata = {
+        ...identity,
+        kind: options.asSpectator ? 'spectator' : 'player',
+        spectatorId: options.asSpectator ? peer.id : undefined,
+      }
+      const connection = peer.connect(id, { reliable: true, metadata })
       connection.on('data', (data: unknown) => {
         if (settled || !isWireMessage(data)) return
         if (data.type === 'error') {
           fail(new Error(data.message))
           return
         }
-        if (data.type !== 'state') return
+        if (data.type !== 'welcome') return
         settled = true
         window.clearTimeout(timer)
-        resolve({ transport, state: data.state })
+        transport.attach(connection, {
+          role: data.role,
+          seat: data.seat ?? undefined,
+          spectatorId: data.spectatorId,
+        })
+        const chat = (data.chat ?? []).filter(isChatMessage)
+        transport.seedChat(chat)
+        resolve({ transport, state: data.state, role: data.role, seat: data.seat, spectatorId: data.spectatorId, chat })
       })
     })
   })
@@ -250,7 +356,7 @@ export async function createP2PQuickHost(
       room.revision = 1
       const ready = () => {
         connection.off('data', onHello)
-        transport.attach(connection)
+        transport.attach(connection, { role: 'player', seat: 1 })
         connection.send({ type: 'start', state: room })
         transport.setState(room)
       }
@@ -285,7 +391,6 @@ export async function joinP2PQuick(
     peer.once('error', () => fail())
     peer.once('open', () => {
       const connection = peer.connect(id, { reliable: true })
-      transport.attach(connection)
       connection.on('open', () => {
         connection.send({
           type: 'hello',
@@ -303,6 +408,7 @@ export async function joinP2PQuick(
         if (data.type !== 'start' && data.type !== 'state') return
         settled = true
         window.clearTimeout(timer)
+        transport.attach(connection, { role: 'player', seat: 1 })
         resolve({ transport, state: data.state })
       })
     })

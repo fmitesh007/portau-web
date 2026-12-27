@@ -1,10 +1,11 @@
-import type { Card, CardView, GameAction, GameMode, HiddenCard, NormalRank, PlayerState, PlayerView, RoomState, RoomView, Seat, Suit } from '../../types/game'
+import type { Card, CardView, ChatMessage, GameAction, GameMode, HiddenCard, NormalRank, PlayerCount, PlayerState, PlayerView, RoomState, RoomView, Seat, Spectator, Suit } from '../../types/game'
 
 export const RANKS: NormalRank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
 export const SUITS: Suit[] = ['sun', 'moon', 'bloom', 'core']
 
 export const STARTING_CHIPS = 100_000
 export const TRADES_PER_TURN = 4
+export const MAX_CHAT_MESSAGES = 40
 
 export const clampBet = (bet: number, chips: number): number => Math.max(0, Math.min(Math.floor(bet) || 0, chips))
 
@@ -19,20 +20,34 @@ export function reconcileBet(prefA: number, chipsA: number, prefB: number, chips
   return Math.max(0, Math.min(picked, maxAffordable))
 }
 
+// Clamp the room stake to what every seated player can cover.
+export function reconcileBetMulti(seats: Pick<PlayerState, 'chips'>[], preferredBet: number): number {
+  if (!seats.length) return 0
+  const maxAffordable = Math.max(0, Math.min(...seats.map((seat) => Math.max(0, Math.floor(seat.chips) || 0))))
+  return clampBet(preferredBet, maxAffordable)
+}
+
 export const rankIndex = (rank: Card['rank']): number => (rank === 'JOKER' ? -1 : RANKS.indexOf(rank))
 export const isHiddenCard = (card: CardView): card is HiddenCard => card.hidden === true
 export const isJoker = (card: CardView): boolean => !isHiddenCard(card) && (card.joker === true || card.rank === 'JOKER')
 export const visibleCards = (hand: CardView[]): Card[] => hand.filter((card): card is Card => !isHiddenCard(card))
 
-export function toRoomView(state: RoomState, viewer: Seat): RoomView {
-  const opponent = (1 - viewer) as Seat
-  // Prototype redaction: move this to a Supabase RPC/Edge Function for server-side anti-cheat.
-  const players = state.players.map((player, index): PlayerView =>
-    index === opponent && state.gameMode === 'blind_hand'
-      ? { ...player, hand: player.hand.map((_, index) => ({ id: `hidden-${index}`, hidden: true })) }
-      : { ...player, hand: [...player.hand] },
-  ) as [PlayerView, PlayerView]
-  return { ...state, players }
+const maskedHand = (hand: CardView[]): HiddenCard[] => hand.map((_, index) => ({ id: `hidden-${index}`, hidden: true }))
+
+// Prototype redaction: move this to a Supabase RPC/Edge Function for server-side anti-cheat.
+export function toRoomView(state: RoomState, viewer: Seat | 'spectator'): RoomView {
+  const spectatorMode = viewer === 'spectator'
+  const count = state.players.length
+  const players = state.players.map((player, index): PlayerView => {
+    const hide = state.gameMode === 'blind_hand' && (spectatorMode || index !== viewer)
+    return { ...player, hand: hide ? maskedHand(player.hand) : [...player.hand] }
+  })
+  return { ...state, players, spectatorMode }
+}
+
+export function appendChat(state: RoomState, msg: ChatMessage): RoomState {
+  // Chat is transport-only; never bump the game revision or write a row per message.
+  return { ...state, chat: [...(state.chat ?? []), msg].slice(-MAX_CHAT_MESSAGES) }
 }
 
 export function shuffle<T>(items: T[]): T[] {
@@ -58,18 +73,20 @@ export function makeCode(): string {
 
 function drawOne(state: RoomState, seat: Seat): Card | null {
   const card = state.deck.pop() ?? null
-  if (card) state.players[seat].hand.push(card)
+  if (card && state.players[seat]) state.players[seat].hand.push(card)
   return card
 }
 
 export function createRoom(
   code: string,
-  names: [string, string],
+  names: string[],
   gameMode: GameMode = 'standard',
-  chips: [number, number] = [STARTING_CHIPS, STARTING_CHIPS],
+  chips: number[] = [],
   isPublic = false,
   bet = 0,
+  playerCount: PlayerCount = 2,
 ): RoomState {
+  const count = Math.max(2, Math.min(4, playerCount)) as PlayerCount
   const deck = createDeck()
   // Jokers cannot open the board; deal another normal card instead.
   const openingIndex = deck.findIndex((card) => !isJoker(card))
@@ -77,10 +94,11 @@ export function createRoom(
   const board: (Card | null)[] = Array<Card | null>(13).fill(null)
   board[rankIndex(opening.rank)] = opening
 
-  const players: [PlayerState, PlayerState] = [
-    { name: names[0], hand: deck.splice(0, 4), chips: chips[0] },
-    { name: names[1], hand: deck.splice(0, 4), chips: chips[1] },
-  ]
+  const players: PlayerState[] = Array.from({ length: count }, (_, seat) => ({
+    name: names[seat] ?? '',
+    hand: deck.splice(0, 4),
+    chips: Math.max(0, Math.floor(chips[seat] ?? STARTING_CHIPS)),
+  }))
 
   return {
     code,
@@ -88,15 +106,17 @@ export function createRoom(
     isPublic,
     bet: Math.max(0, Math.floor(bet)),
     chipsSettled: false,
+    playerCount: count,
     players,
+    spectators: [],
     board,
     deck,
     discardPile: [],
-    scores: [0, 0],
-    tradesLeft: [TRADES_PER_TURN, TRADES_PER_TURN],
-    drawnThisTurn: [[], []],
+    scores: Array<number>(count).fill(0),
+    draws: Array<number>(count).fill(TRADES_PER_TURN),
+    drawnThisTurn: Array.from({ length: count }, () => []),
     turn: 0,
-    status: names[1] ? 'playing' : 'waiting',
+    status: players.every((player) => player.name) ? 'playing' : 'waiting',
     winner: null,
     revision: 1,
     scoreEvent: null,
@@ -105,22 +125,26 @@ export function createRoom(
 }
 
 function resetMatch(state: RoomState): RoomState {
+  const count = (state.playerCount ?? state.players.length) as PlayerCount
   const fresh = createRoom(
     state.code,
-    [state.players[0].name, state.players[1].name],
+    state.players.map((player) => player.name),
     state.gameMode ?? 'standard',
-    [state.players[0].chips, state.players[1].chips],
+    state.players.map((player) => player.chips),
     state.isPublic,
     state.bet ?? 0,
+    count,
   )
-  for (const seat of [0, 1] as Seat[]) {
-    const old = state.players[seat]
+  state.players.forEach((old, seat) => {
     const next = fresh.players[seat]
+    if (!next) return
     next.profileId = old.profileId
     next.glyphId = old.glyphId
     next.avatarUrl = old.avatarUrl
     next.isBot = old.isBot
-  }
+  })
+  fresh.spectators = [...(state.spectators ?? [])]
+  fresh.chat = [...(state.chat ?? [])]
   fresh.revision = Math.max(fresh.revision, (state.revision ?? 0) + 1)
   return fresh
 }
@@ -151,89 +175,116 @@ export function playableCards(hand: CardView[], board: (Card | null)[]): Card[] 
 }
 
 function clone(state: RoomState): RoomState {
+  const count = state.players.length
   return {
     ...state,
-    players: [
-      { ...state.players[0], hand: [...state.players[0].hand] },
-      { ...state.players[1], hand: [...state.players[1].hand] },
-    ],
+    players: state.players.map((player) => ({ ...player, hand: [...player.hand] })),
+    spectators: [...(state.spectators ?? [])],
     board: [...state.board],
     deck: [...state.deck],
     discardPile: [...(state.discardPile ?? [])],
-    scores: [...state.scores] as [number, number],
-    tradesLeft: [...(state.tradesLeft ?? [TRADES_PER_TURN, TRADES_PER_TURN])] as [number, number],
-    drawnThisTurn: [
-      [...(state.drawnThisTurn?.[0] ?? [])],
-      [...(state.drawnThisTurn?.[1] ?? [])],
-    ],
+    scores: [...state.scores],
+    draws: Array.from({ length: count }, (_, seat) => state.draws?.[seat] ?? TRADES_PER_TURN),
+    drawnThisTurn: Array.from({ length: count }, (_, seat) => [...(state.drawnThisTurn?.[seat] ?? [])]),
     rematchVotes: { ...(state.rematchVotes ?? {}) },
+    chat: state.chat ? [...state.chat] : undefined,
   }
 }
 
 function endTurn(next: RoomState, seat: Seat): void {
-  next.turn = (1 - seat) as Seat
-  next.tradesLeft[next.turn] = TRADES_PER_TURN
-  next.drawnThisTurn = [[], []]
+  const count = next.players.length
+  next.turn = ((seat + 1) % count) as Seat
+  next.draws[next.turn] = TRADES_PER_TURN
+  next.drawnThisTurn[next.turn] = []
 }
 
-// Transfer the stake exactly once when the 13th slot fills.
+// Settle the pot exactly once: single winner takes bets from all losers; ties return stakes.
 function settleMatch(state: RoomState): void {
   if (state.status !== 'finished' || state.chipsSettled) return
   state.chipsSettled = true
   const bet = Math.max(0, Math.floor(state.bet ?? 0))
   if (!bet || state.winner === null) return
-  const loser = (1 - state.winner) as Seat
-  state.players[state.winner].chips += bet
-  state.players[loser].chips = Math.max(0, state.players[loser].chips - bet)
+  let pot = 0
+  state.players.forEach((player, seat) => {
+    if (seat === state.winner) return
+    const paid = Math.min(player.chips, bet)
+    player.chips -= paid
+    pot += paid
+  })
+  state.players[state.winner].chips += pot
 }
 
 function finishIfDone(state: RoomState): void {
-  if (!state.board.every(Boolean)) return
+  if (!state.board.every(Boolean) && state.deck.length > 0) return
   state.status = 'finished'
-  state.winner = state.scores[0] === state.scores[1] ? null : state.scores[0] > state.scores[1] ? 0 : 1
+  const top = Math.max(...state.scores)
+  const winningSeats = state.scores.reduce<Seat[]>((seats, score, index) => {
+    if (score === top) seats.push(index as Seat)
+    return seats
+  }, [])
+  state.winningSeats = winningSeats
+  state.winner = winningSeats.length === 1 ? winningSeats[0] : null
   settleMatch(state)
 }
 
 export function applyAction(state: RoomState, action: GameAction): RoomState {
   const bet = Math.max(0, Math.floor(state.bet ?? 0))
-  if (action.type === 'rematch') return state.players.every((player) => player.chips >= bet) ? resetMatch(state) : state
+  const seats = state.players.map((_, seat) => seat as Seat)
+
+  if (action.type === 'rematch') {
+    if (!state.players.every((player) => player.chips >= bet)) return state
+    return resetMatch(state)
+  }
 
   if (action.type === 'rematchVote') {
-    if (state.status !== 'finished' || state.players[action.seat].chips < bet) return state
+    if (state.status !== 'finished' || !state.players[action.seat] || state.players[action.seat].chips < bet) return state
     const next = clone(state)
-    // Accept both the session id and the room's seat fallback so guest/legacy rooms agree.
     next.rematchVotes = {
       ...(state.rematchVotes ?? {}),
       [action.playerId]: true,
       [voteKey(state, action.seat)]: true,
     }
     next.revision++
-    const bothVoted = ([0, 1] as Seat[]).every((seat) => next.rematchVotes![voteKey(state, seat)])
-    return bothVoted ? resetMatch(next) : next
+    // Bots always accept a rematch once every human has voted, provided every seat can cover the stake.
+    const canCover = seats.every((seat) => next.players[seat].chips >= bet)
+    const allVoted = seats.every((seat) => next.players[seat].isBot || next.rematchVotes![voteKey(state, seat)])
+    return canCover && allVoted ? resetMatch(next) : next
   }
 
-  if (action.type === 'join') {
-    if (state.players[action.seat].name) return state
+  if (action.type === 'joinSpectator') {
+    const spectator = action.spectator
+    if (!spectator?.id || (state.spectators ?? []).some((item) => item.id === spectator.id)) return state
     const next = clone(state)
-    next.players[action.seat].name = action.name
-    if (next.players.every((player) => player.name)) next.status = 'playing'
+    next.spectators.push(spectator)
     next.revision++
     return next
   }
 
-  if (action.type === 'joinP2P') {
-    const host = state.players[(1 - action.seat) as Seat]
-    const agreed = clampBet(action.bet ?? bet, Math.min(action.chips, host.chips))
-    if (state.players[action.seat].name || action.chips < agreed) return state
+  if (action.type === 'leaveSpectator') {
+    if (!(state.spectators ?? []).some((item) => item.id === action.id)) return state
+    const next = clone(state)
+    next.spectators = next.spectators.filter((item) => item.id !== action.id)
+    next.revision++
+    return next
+  }
+
+  if (action.type === 'join' || action.type === 'joinP2P') {
+    const seat = action.seat
+    if (!state.players[seat] || state.players[seat].name) return state
+    const chips = Math.max(0, Math.floor(action.type === 'joinP2P' ? action.chips : action.chips ?? state.players[seat].chips))
+    const agreed = action.type === 'joinP2P'
+      ? reconcileBetMulti([...state.players.filter((p) => p.name), { chips }], action.bet ?? bet)
+      : bet
+    if (chips < agreed) return state
     const next = clone(state)
     next.bet = agreed
-    Object.assign(next.players[action.seat], {
+    Object.assign(next.players[seat], {
       name: action.name,
-      profileId: action.profileId,
-      glyphId: action.glyphId,
-      avatarUrl: action.avatarUrl,
-      chips: Math.max(0, Math.floor(action.chips)),
-      isBot: false,
+      profileId: 'profileId' in action ? action.profileId : undefined,
+      glyphId: 'glyphId' in action ? action.glyphId : undefined,
+      avatarUrl: 'avatarUrl' in action ? action.avatarUrl : undefined,
+      chips,
+      isBot: 'isBot' in action ? Boolean(action.isBot) : false,
     })
     if (next.players.every((player) => player.name)) next.status = 'playing'
     next.revision++
@@ -242,13 +293,14 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
 
   // Chip grants are economy-only: they never touch the board, trades, or turn.
   if (action.type === 'addChips' && Number.isFinite(action.amount) && action.amount > 0) {
+    if (!state.players[action.seat]) return state
     const next = clone(state)
     next.players[action.seat].chips += Math.floor(action.amount)
     next.revision++
     return next
   }
 
-  if (state.status !== 'playing' || state.turn !== action.seat) return state
+  if (state.status !== 'playing' || state.turn !== action.seat || !state.players[action.seat]) return state
 
   if (action.type === 'pass') {
     if (playableCards(state.players[action.seat].hand, state.board).length > 0) return state
@@ -291,8 +343,8 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
   }
 
   if (action.type === 'trade') {
-    const tradesLeft = state.tradesLeft?.[action.seat] ?? TRADES_PER_TURN
-    if (state.scores[action.seat] < 1 || tradesLeft <= 0) return state
+    const draws = state.draws?.[action.seat] ?? TRADES_PER_TURN
+    if (state.scores[action.seat] < 1 || draws <= 0) return state
     const fresh = state.drawnThisTurn?.[action.seat] ?? []
     const card = state.players[action.seat].hand.find((item) => item.id === action.cardId && !fresh.includes(item.id))
     if (!card) return state
@@ -303,8 +355,9 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     const drawn = drawOne(next, action.seat)
     if (drawn) next.drawnThisTurn![action.seat].push(drawn.id)
     next.scores[action.seat] -= 1
-    next.tradesLeft[action.seat] -= 1
+    next.draws[action.seat] -= 1
     next.revision++
+    finishIfDone(next)
     return next
   }
 
@@ -318,14 +371,15 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     }
     endTurn(next, action.seat)
     next.revision++
+    finishIfDone(next)
     return next
   }
 
   return state
 }
 
-export function botAction(state: RoomState): GameAction | null {
-  const seat: Seat = 1
+export function botAction(state: RoomState, seat: Seat = state.turn): GameAction | null {
+  if (!state.players[seat]) return null
   const playable = playableCards(state.players[seat].hand, state.board)
   let best: { cardId: string; slot: number; points: number } | null = null
   for (const card of playable) {
@@ -339,7 +393,7 @@ export function botAction(state: RoomState): GameAction | null {
   }
   if (best) return { type: 'play', seat, cardId: best.cardId, slot: best.slot }
 
-  if ((state.tradesLeft?.[seat] ?? TRADES_PER_TURN) > 0) {
+  if ((state.draws?.[seat] ?? TRADES_PER_TURN) > 0 && state.scores[seat] >= 1) {
     const fresh = state.drawnThisTurn?.[seat] ?? []
     const tradable = state.players[seat].hand.find((card) => !fresh.includes(card.id))
     if (tradable) return { type: 'trade', seat, cardId: tradable.id }
@@ -347,3 +401,6 @@ export function botAction(state: RoomState): GameAction | null {
 
   return { type: 'tradeAll', seat }
 }
+
+export const joinSpectator = (spectator: Spectator): GameAction => ({ type: 'joinSpectator', spectator })
+export const leaveSpectator = (id: string): GameAction => ({ type: 'leaveSpectator', id })

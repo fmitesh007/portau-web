@@ -1,5 +1,5 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { GameMode, RoomState } from '../../types/game'
+import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
+import type { ChatMessage, GameMode, RoomState } from '../../types/game'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -57,7 +57,7 @@ export async function findPublicRoom(gameMode: GameMode, excludeCode?: string): 
     const state = row.state as RoomState | null | undefined
     return state?.status === 'waiting'
       && state.gameMode === gameMode
-      && !state.players[1]?.name
+      && state.players.filter((player) => player.name).length < (state.playerCount ?? state.players.length)
       && row.code !== excludeCode
   })
   return (found?.state as RoomState | undefined) ?? null
@@ -121,4 +121,53 @@ export function subscribeRoom(code: string, onState: (state: RoomState) => void)
     channel.unsubscribe()
     void supabase?.removeChannel(channel)
   }
+}
+
+export type ChatListener = (msg: ChatMessage) => void
+
+type ChatRoom = { channel: RealtimeChannel; ready: boolean; queue: ChatMessage[]; listeners: Set<ChatListener> }
+const chatRooms = new Map<string, ChatRoom>()
+
+function getChatRoom(code: string): ChatRoom | null {
+  if (!supabase) return null
+  const existing = chatRooms.get(code)
+  if (existing) return existing
+  const room: ChatRoom = { channel: supabase.channel(`portau-chat-${code}`), ready: false, queue: [], listeners: new Set() }
+  chatRooms.set(code, room)
+  room.channel
+    .on('broadcast', { event: 'chat' }, ({ payload }) => {
+      const msg = payload as ChatMessage | undefined
+      if (!msg?.id || typeof msg.text !== 'string') return
+      for (const listener of room.listeners) listener(msg)
+    })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        room.ready = true
+        const pending = room.queue.splice(0)
+        for (const msg of pending) void room.channel.send({ type: 'broadcast', event: 'chat', payload: msg })
+      } else {
+        room.ready = false
+      }
+    })
+  return room
+}
+
+// Chat uses Realtime Broadcast only: no Postgres row writes per message.
+export function subscribeChat(code: string, onMessage: ChatListener): () => void {
+  const room = getChatRoom(code)
+  if (!room) return () => {}
+  room.listeners.add(onMessage)
+  return () => {
+    room.listeners.delete(onMessage)
+    if (room.listeners.size > 0) return
+    chatRooms.delete(code)
+    void supabase?.removeChannel(room.channel)
+  }
+}
+
+export function sendChat(code: string, msg: ChatMessage): void {
+  const room = getChatRoom(code)
+  if (!room) return
+  if (room.ready) void room.channel.send({ type: 'broadcast', event: 'chat', payload: msg })
+  else room.queue.push(msg)
 }
