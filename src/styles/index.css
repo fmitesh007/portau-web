@@ -1294,9 +1294,13 @@ input:-webkit-autofill:focus {
   .field-input, .store-tab { min-height: 34px; font-size: 0.75rem; }
   .action-button:not(.trade-all-button), .ghost-button, .store-button, .stake-preset { min-height: 34px; font-size: 0.7rem; }
 
-  .player-hud { left: 0.5rem; gap: 0.35rem; pointer-events: none; }
-  .player-hud .avatar-frame { width: clamp(28px, 8vh, 48px); height: clamp(28px, 8vh, 48px); }
-  .player-hud .hud-label { font-size: clamp(0.5rem, 1.8vh, 0.72rem); letter-spacing: 0.08em; }
+  .player-hud { left: 12px; gap: 0.4rem; padding: 3px 7px 3px 4px; max-width: min(36vw, 230px); }
+  .player-hud--top { top: 8px; }
+  .player-hud--bottom { bottom: 8px; }
+  .player-hud-avatar { width: clamp(38px, 11vh, 48px); height: clamp(38px, 11vh, 48px); }
+  .player-hud-copy { min-width: 84px; }
+  .player-hud-name { max-width: 25vw; }
+  .player-hud-status { font-size: 0.54rem; letter-spacing: 0.1em; }
   .table-root .card-face, .table-root .card-back { width: clamp(38px, 9.5vh, 68px); height: auto; aspect-ratio: 72 / 102; }
   .table-root .card-face > .absolute > svg, .table-root .joker-emblem svg { max-width: 70%; max-height: 70%; }
   .table-grid-compact { grid-template-rows: 12% 15% 33% 25% 15%; padding-inline: 0.8%; }
@@ -1443,7 +1447,7 @@ input:-webkit-autofill:focus {
   border: 1px solid rgba(0, 216, 255, 0.32);
   background: rgba(3, 14, 20, 0.82);
   font-family: var(--font-rajdhani);
-  font-size: 0.66rem;
+  font-size: 0.7rem;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: #b8f0ff;
@@ -1453,10 +1457,115 @@ input:-webkit-autofill:focus {
   max-width: 34vw;
 }
 .spectator-badge { border-color: rgba(192, 197, 206, 0.4); color: #dbe3ea; }
-.squad-hands { display: flex; align-items: flex-start; justify-content: center; gap: 0.7rem; width: 100%; }
-.squad-hand { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.15rem 0.3rem; border: 1px solid transparent; }
-.squad-hand.is-active { border-color: rgba(0, 216, 255, 0.55); }
-.squad-hand-name { font-family: var(--font-rajdhani); font-size: 0.58rem; letter-spacing: 0.1em; color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.squad-badge { border-color: rgba(255, 209, 102, 0.55); color: #ffd166; flex: none; }
+.turn-status {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-chakra);
+  font-size: clamp(0.75rem, 2.2vh, 0.95rem);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+.turn-status.is-mine { color: #7df7ff; text-shadow: 0 0 12px rgba(0, 216, 255, 0.55); }
+.turn-status.is-turn { color: #ffd166; }
+
+.player-hud {
+  position: absolute;
+  left: 16px;
+  z-index: 30;
+  gap: 0.55rem;
+  max-width: min(44vw, 280px);
+  padding: 5px 10px 5px 6px;
+  border: 1px solid rgba(0, 216, 255, 0.24);
+  border-radius: 6px;
+  background: rgba(5, 10, 14, 0.8);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.player-hud--top { top: 12px; }
+.player-hud--bottom { bottom: 12px; }
+.player-hud-avatar { width: 48px; height: 48px; flex: none; }
+.player-hud-copy { min-width: 96px; display: flex; flex-direction: column; gap: 1px; }
+.player-hud-name {
+  font-family: var(--font-rajdhani);
+  font-size: clamp(0.75rem, 2.2vh, 0.95rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 36vw;
+}
+.player-hud-points {
+  font-family: var(--font-rajdhani);
+  font-size: clamp(0.72rem, 2vh, 0.9rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #4df3ff;
+  text-shadow: 0 0 8px rgba(77, 243, 255, 0.5);
+}
+.player-hud-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: var(--font-rajdhani);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+}
+.player-hud-status.is-live { color: #4df3ff; animation: hud-pulse 1s ease-in-out infinite; }
+.player-hud-seat {
+  padding: 0 0.3rem;
+  border: 1px solid rgba(0, 216, 255, 0.4);
+  border-radius: 3px;
+  color: #b8f0ff;
+  font-size: 0.56rem;
+  letter-spacing: 0.1em;
+}
+
+.squad-hands { display: flex; align-items: flex-start; justify-content: center; gap: clamp(0.35rem, 1vw, 0.8rem); width: 100%; }
+.squad-hand { display: flex; flex-direction: column; align-items: center; gap: 0.2rem; min-width: 0; padding: 0.2rem 0.3rem; border: 1px solid transparent; border-radius: 5px; }
+.squad-hand.is-active { border-color: rgba(0, 216, 255, 0.55); background: rgba(4, 24, 32, 0.32); box-shadow: 0 0 14px rgba(0, 216, 255, 0.16); }
+.squad-hand-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid rgba(0, 216, 255, 0.2);
+  border-radius: 4px;
+  background: rgba(5, 10, 14, 0.78);
+  font-family: var(--font-rajdhani);
+  font-size: clamp(0.72rem, 2.1vh, 0.92rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f2f8fc;
+  white-space: nowrap;
+}
+.squad-hand.is-active .squad-hand-label { border-color: rgba(77, 243, 255, 0.8); box-shadow: 0 0 12px rgba(0, 216, 255, 0.32); }
+.squad-hand-avatar { width: 24px; height: 24px; flex: none; }
+.squad-seat-pill {
+  padding: 0 0.32rem;
+  border: 1px solid rgba(255, 209, 102, 0.55);
+  border-radius: 999px;
+  background: rgba(0, 216, 255, 0.12);
+  color: #ffd166;
+  font-size: 0.78em;
+  letter-spacing: 0.08em;
+}
+.squad-hand-name { color: #f2f8fc; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
+.squad-hand-points { color: #4df3ff; text-shadow: 0 0 8px rgba(77, 243, 255, 0.45); }
+.squad-hand-turn { color: #ffd166; font-size: 0.72em; letter-spacing: 0.12em; animation: hud-pulse 1s ease-in-out infinite; }
 .squad-hand .card-face, .squad-hand .card-back { width: clamp(24px, 5vh, 42px); height: auto; aspect-ratio: 72 / 102; }
 .squad-hand .card-face { font-size: 0.5rem; }
 .spectator-note { font-family: var(--font-rajdhani); font-size: 0.7rem; letter-spacing: 0.25em; color: rgba(255, 255, 255, 0.4); }
@@ -1525,8 +1634,14 @@ input:-webkit-autofill:focus {
   .lobby-waiting-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 0.5rem; }
   .lobby-chat { min-height: 165px; max-height: 220px; }
   .lobby-count-row .mode-tab { padding: 0.25rem 0.2rem; font-size: 0.6rem; }
-  .hud-toggle, .spectator-badge, .squad-badge { padding: 0.15rem 0.35rem; font-size: 0.56rem; }
-  .spectator-roster, .roster-drawer { top: 2.6rem; width: min(185px, 28vw); max-height: 50dvh; }
+  .hud-toggle, .spectator-badge { padding: 0.15rem 0.35rem; font-size: 0.56rem; }
+  .squad-badge { padding: 0.15rem 0.4rem; font-size: 0.64rem; }
+  .spectator-roster, .roster-drawer { top: 4.2rem; width: min(185px, 28vw); max-height: 50dvh; }
   .chat-drawer { top: 2.6rem; width: min(270px, 40vw); height: min(55dvh, 220px); }
-  .squad-hand-name { font-size: 0.5rem; }
+  .squad-hand { padding: 0.1rem 0.15rem; gap: 0.1rem; }
+  .squad-hand-label { gap: 0.22rem; padding: 1px 5px; }
+  .squad-hand-avatar { width: 20px; height: 20px; }
+  .squad-hand-name { max-width: 7ch; }
+  .squad-hand-turn { font-size: 0.64em; letter-spacing: 0.06em; }
+  .squad-hand .card-face, .squad-hand .card-back { width: clamp(22px, 5vh, 38px); }
 }

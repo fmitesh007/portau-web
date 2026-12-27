@@ -65,6 +65,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const roomRef = useRef<RoomState | null>(null)
   const p2pRef = useRef<GameTransport | null>(null)
   const mySessionRef = useRef<Session | null>(null)
+  const chatRef = useRef<RoomState['chat']>(undefined)
 
   useEffect(() => { roomRef.current = room }, [room])
   useEffect(() => { mySessionRef.current = mySession }, [mySession])
@@ -86,6 +87,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     screen === 'waiting' ? p2pRef.current ?? undefined : undefined,
     mySession?.chat ?? room?.chat ?? [],
   )
+  chatRef.current = chatMessages
 
   const selectMode = (next: GameMode) => {
     setGameMode(next)
@@ -153,7 +155,10 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     const target = rawCode.trim().toUpperCase()
     if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
     const remote = await fetchRoom(target)
-    if (!remote || (remote.status !== 'waiting' && remote.status !== 'playing')) throw new Error(ROOM_NOT_FOUND)
+    if (!remote) throw new Error(ROOM_NOT_FOUND)
+    // A finished room is only open to explicit spectators; regular joins still fail as before.
+    if (remote.status === 'finished' && !asSpectator) throw new Error(ROOM_NOT_FOUND)
+    if (remote.status !== 'waiting' && remote.status !== 'playing' && remote.status !== 'finished') throw new Error(ROOM_NOT_FOUND)
     const freeSeat = remote.players.findIndex((player) => !player.name) as Seat
     if (asSpectator || freeSeat < 0 || remote.status !== 'waiting') {
       const spectator = {
@@ -189,11 +194,16 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
       if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
       if (cloudMode) {
         const joined = await joinExisting(target, undefined, asSpectator)
+        if (joined.room.status !== 'waiting') {
+          started.current = true
+          onStart({ ...joined.session, chat: joined.room.chat }, joined.room)
+          return
+        }
         enterWaiting(joined.session, joined.room)
         return
       }
       const { transport, state, role, seat, spectatorId, chat } = await joinP2P(roomId(target), identity, { asSpectator })
-      enterWaiting({
+      const joinedSession: Session = {
         code: target,
         seat: seat ?? 0,
         mode: 'online',
@@ -203,7 +213,15 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         spectatorId,
         chat,
         transport,
-      }, state, transport)
+      }
+      // Spectating a match already in progress (or finished) goes straight to the table.
+      if (state.status !== 'waiting') {
+        started.current = true
+        p2pRef.current = transport
+        onStart(joinedSession, state)
+        return
+      }
+      enterWaiting(joinedSession, state, transport)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not join the room')
     } finally {
@@ -211,15 +229,39 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     }
   }
 
-  const launch = async (current: RoomState, next: RoomState) => {
+  const launch = async (build: (base: RoomState) => RoomState) => {
+    const initial = roomRef.current
+    if (!initial) return
     started.current = true
+    let base = initial
+    let next = build(base)
+    try {
+      if (cloudMode) {
+        // Re-read before writing so a player or spectator who just joined is kept and the revision matches.
+        let saved = false
+        for (let attempt = 0; attempt < 3 && !saved; attempt++) {
+          const fresh = await fetchRoom(base.code).catch(() => null)
+          if (fresh) {
+            base = fresh
+            roomRef.current = fresh
+            setRoom(fresh)
+            next = build(base)
+          }
+          saved = await saveRoom(next, base.revision)
+          if (!saved) await new Promise((resolve) => window.setTimeout(resolve, 120))
+        }
+        if (!saved) throw new Error('Room changed while joining. Try again.')
+        next = { ...next, revision: base.revision + 1 }
+      }
+    } catch (err) {
+      started.current = false
+      throw err
+    }
     unsubscribe.current?.()
     unsubscribe.current = null
     const otherHumans = next.players.some((player, seat) => seat > 0 && player.name && !player.isBot)
     const hasPeers = otherHumans || (next.spectators?.length ?? 0) > 0
     if (cloudMode) {
-      const saved = await saveRoom(next, current.revision)
-      if (!saved) throw new Error('Room changed while joining. Try again.')
       if (!hasPeers) void deleteRoom(next.code).catch(() => {})
     } else if (hasPeers) {
       p2pRef.current?.setState?.(next)
@@ -232,11 +274,21 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
       onStart({
         ...(session ?? { code: next.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player' }),
         transport: p2pRef.current ?? undefined,
-        chat: p2pRef.current?.recentChat ?? (chatMessages.length ? chatMessages : session?.chat ?? next.chat),
+        chat: p2pRef.current?.recentChat ?? (chatRef.current?.length ? chatRef.current : session?.chat ?? next.chat),
       }, next)
     } else {
       onStart({ code: next.code, seat: 0, mode: 'local', name: playerName, playerId, role: 'player' }, next)
     }
+  }
+
+  const buildWithBots = (base: RoomState) => {
+    let next = base
+    for (let seat = 0; seat < next.players.length; seat++) {
+      if (!next.players[seat].name) {
+        next = applyAction(next, { type: 'join', seat: seat as Seat, name: 'CEPHALON HONRA', isBot: true })
+      }
+    }
+    return next
   }
 
   const startWithBots = async () => {
@@ -246,13 +298,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     setBusy(true)
     setError('')
     try {
-      let next = current
-      for (let seat = 0; seat < next.players.length; seat++) {
-        if (!next.players[seat].name) {
-          next = applyAction(next, { type: 'join', seat: seat as Seat, name: 'CEPHALON HONRA', isBot: true })
-        }
-      }
-      await launch(current, next)
+      await launch(buildWithBots)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the match')
     } finally {
@@ -268,19 +314,22 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     setBusy(true)
     setError('')
     try {
-      const count = seats.length as PlayerCount
-      const next: RoomState = {
-        ...current,
-        playerCount: count,
-        players: seats.map((seat) => current.players[seat]),
-        scores: seats.map((seat) => current.scores[seat] ?? 0),
-        draws: seats.map((seat) => current.draws?.[seat] ?? TRADES_PER_TURN),
-        drawnThisTurn: seats.map((seat) => current.drawnThisTurn?.[seat] ?? []),
-        turn: 0,
-        status: 'playing',
-        revision: current.revision + 1,
-      }
-      await launch(current, next)
+      await launch((base) => {
+        const named = base.players.map((player, seat) => player.name ? seat : -1).filter((seat) => seat >= 0)
+        if (named.length < 2) return base
+        const count = named.length as PlayerCount
+        return {
+          ...base,
+          playerCount: count,
+          players: named.map((seat) => base.players[seat]),
+          scores: named.map((seat) => base.scores[seat] ?? 0),
+          draws: named.map((seat) => base.draws?.[seat] ?? TRADES_PER_TURN),
+          drawnThisTurn: named.map((seat) => base.drawnThisTurn?.[seat] ?? []),
+          turn: 0,
+          status: 'playing',
+          revision: base.revision + 1,
+        }
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the match')
     } finally {
@@ -413,16 +462,16 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     const onIncoming = (incoming: RoomState) => {
       roomRef.current = incoming
       setRoom(incoming)
-      if (started.current || incoming.status !== 'playing') return
+      if (started.current || (incoming.status !== 'playing' && incoming.status !== 'finished')) return
       started.current = true
       onStart({
         ...mySession,
         transport: p2pRef.current ?? undefined,
-        chat: p2pRef.current?.recentChat ?? incoming.chat ?? mySession.chat,
+        chat: p2pRef.current?.recentChat ?? (chatRef.current?.length ? chatRef.current : incoming.chat ?? mySession.chat),
       }, incoming)
     }
     // Joining a room or spectating a match already in progress skips the waiting screen.
-    if (roomRef.current?.status === 'playing') {
+    if (roomRef.current && roomRef.current.status !== 'waiting') {
       onIncoming(roomRef.current)
       return
     }
@@ -430,7 +479,22 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
       ? subscribeRoom(mySession.code, onIncoming)
       : p2pRef.current?.onState(onIncoming) ?? null
     unsubscribe.current = stop
-    return () => { stop?.(); unsubscribe.current = null }
+    // Cloud fallback: poll the room in case a Realtime UPDATE is missed or delayed.
+    const poll = cloudMode
+      ? window.setInterval(() => {
+          if (started.current) return
+          void fetchRoom(mySession.code).then((fresh) => {
+            if (!fresh || started.current) return
+            if (fresh.revision < (roomRef.current?.revision ?? 0)) return
+            onIncoming(fresh)
+          }).catch(() => {})
+        }, 1000)
+      : undefined
+    return () => {
+      stop?.()
+      if (poll !== undefined) window.clearInterval(poll)
+      unsubscribe.current = null
+    }
   }, [screen, mySession])
 
   // Cloud quick-match pairing: the lower room code is the host.

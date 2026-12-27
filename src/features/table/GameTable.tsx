@@ -64,20 +64,43 @@ type PlayerHudProps = {
   active: boolean
   variant: 'silver' | 'cyan'
   name?: string
-  position: 'top-3' | 'bottom-3'
+  position: 'top' | 'bottom'
+  seat: Seat
   glyphId?: string
   avatarUrl?: string
+  isSelf?: boolean
 }
 
-function PlayerHud({ points, status, active, variant, name, position, glyphId, avatarUrl }: PlayerHudProps) {
+function PlayerHud({ points, status, active, variant, name, position, seat, glyphId, avatarUrl, isSelf = false }: PlayerHudProps) {
   return (
-    <div className={`player-hud absolute left-3 z-20 flex items-center gap-2 sm:left-6 sm:gap-3 ${position}`}>
-      <AvatarFrame variant={variant} className="h-9 w-9 sm:h-12 sm:w-12" active={active} glyphId={glyphId} avatarUrl={avatarUrl} />
-      <div className="min-w-[72px] sm:min-w-[110px]">
-        <p className="hud-label text-white">{points} POINTS</p>
-        <p className={`hud-label mt-1 ${active ? 'is-live text-cyan-300' : 'text-white/45'}`}>{status}</p>
+    <div className={`player-hud player-hud--${position} flex items-center gap-2 sm:gap-3`}>
+      <AvatarFrame variant={variant} className="player-hud-avatar" active={active} glyphId={glyphId} avatarUrl={avatarUrl} />
+      <div className="player-hud-copy">
+        <p className="player-hud-name">{isSelf ? `YOU · ${name || 'TENNO'}` : `P${seat + 1} · ${name || 'AWAITING RIVAL'}`}</p>
+        <p className="player-hud-points">{points} POINTS</p>
+        <p className={`player-hud-status ${active ? 'is-live' : ''}`}>
+          <span>{status}</span>
+          <span className="player-hud-seat">P{seat + 1}</span>
+        </p>
       </div>
-      {name && <p className="font-rajdhani text-[11px] tracking-widest text-white/45 sm:text-sm">{name}</p>}
+    </div>
+  )
+}
+
+function SquadHand({ state, seat, active }: { state: RoomView; seat: Seat; active: boolean }) {
+  const player = state.players[seat]
+  return (
+    <div className={`squad-hand ${active ? 'is-active' : ''}`}>
+      <div className="squad-hand-label">
+        <AvatarFrame variant={active ? 'cyan' : 'silver'} className="squad-hand-avatar" active={active} glyphId={player?.glyphId} avatarUrl={player?.avatarUrl} />
+        <span className="squad-seat-pill">P{seat + 1}</span>
+        <span className="squad-hand-name">{player?.name || 'WAITING'}</span>
+        <span className="squad-hand-points">{state.scores[seat] ?? 0} PTS</span>
+        {active && <span className="squad-hand-turn">{player?.isBot ? 'THINKING...' : 'TURN'}</span>}
+      </div>
+      <div className="flex items-center justify-center gap-0.5">
+        {(player?.hand ?? []).map((card) => <Card key={card.id} card={card} small />)}
+      </div>
     </div>
   )
 }
@@ -175,6 +198,19 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const chips = state.players[seat]?.chips ?? STARTING_CHIPS
   const stake = Math.max(0, Math.floor(state.bet ?? 0))
   const canRematch = chips >= stake
+  const myName = state.players[seat]?.name || profile?.username || 'TENNO'
+  const squadBadge = count > 2 ? (count === 4 ? '4P SQUAD FFA' : '3P TRIAD') : null
+  const turnPlayer = state.players[state.turn]
+  const turnLabel = state.status === 'finished'
+    ? 'MATCH COMPLETE'
+    : state.status === 'waiting'
+      ? (count === 2 ? 'WAITING FOR RIVAL' : 'WAITING FOR PLAYERS')
+      : myTurn
+        ? 'YOUR TURN'
+        : count === 2 && !isSpectator
+          ? 'RIVAL TURN'
+          : `P${state.turn + 1} · ${turnPlayer?.name || `P${state.turn + 1}`}'S TURN`
+  const pot = stake * count
   const hand = isSpectator ? [] : visibleCards(state.players[seat]?.hand ?? [])
   const opponentHand = state.players[opponent]?.hand ?? []
   const handSeats = state.players.map((_, index) => index as Seat).filter((index) => isSpectator || index !== seat)
@@ -319,44 +355,46 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     <main className="table-root">
       <TableEnvironment />
 
+      {!isSpectator && (
+        <PlayerHud
+          points={state.scores[seat] ?? 0}
+          status={state.status === 'finished' ? 'FINISHED' : myTurn ? 'PLAYING' : 'WAITING'}
+          active={myTurn}
+          variant="cyan"
+          name={myName}
+          position="bottom"
+          seat={seat}
+          isSelf
+          glyphId={state.players[seat]?.glyphId ?? profile?.glyphId}
+          avatarUrl={state.players[seat]?.avatarUrl ?? profile?.avatarUrl}
+        />
+      )}
       {count === 2 && !isSpectator && (
-        <>
-          <PlayerHud
-            points={state.scores[opponent] ?? 0}
-            status={state.status === 'finished' ? 'FINISHED' : opponentActive ? 'PLAYING' : 'WAITING'}
-            active={opponentActive}
-            variant="silver"
-            name={state.players[opponent]?.name || 'AWAITING RIVAL'}
-            position="top-3"
-            glyphId={state.players[opponent]?.glyphId}
-            avatarUrl={state.players[opponent]?.avatarUrl}
-          />
-          <PlayerHud
-            points={state.scores[seat] ?? 0}
-            status={state.status === 'finished' ? 'FINISHED' : myTurn ? 'PLAYING' : 'WAITING'}
-            active={myTurn}
-            variant="cyan"
-            position="bottom-3"
-            glyphId={state.players[seat]?.glyphId ?? profile?.glyphId}
-            avatarUrl={state.players[seat]?.avatarUrl ?? profile?.avatarUrl}
-          />
-        </>
+        <PlayerHud
+          points={state.scores[opponent] ?? 0}
+          status={state.status === 'finished' ? 'FINISHED' : opponentActive ? 'PLAYING' : 'WAITING'}
+          active={opponentActive}
+          variant="silver"
+          name={state.players[opponent]?.name || 'AWAITING RIVAL'}
+          position="top"
+          seat={opponent}
+          glyphId={state.players[opponent]?.glyphId}
+          avatarUrl={state.players[opponent]?.avatarUrl}
+        />
       )}
 
       <div className="table-grid-compact relative z-10 mx-auto grid h-full w-full max-w-[177.78vh] grid-rows-[13%_17%_31%_25%_14%] px-[2.5%]">
         {/* Top HUD */}
         <div className="grid grid-cols-3 items-start pt-3">
-          <div className="flex items-center gap-2">
-            {isSpectator && <span className="spectator-badge">SPECTATING — {playerNames.join(' vs ')}</span>}
-            {count > 2 && !isSpectator && <span className="squad-badge">{count}P SQUAD FFA</span>}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {squadBadge && <span className="squad-badge">{squadBadge}</span>}
+            {isSpectator && <span className="spectator-badge">SPECTATING — ROOM {state.code} · {playerNames.join(' vs ')}</span>}
           </div>
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex min-w-0 flex-col items-center gap-1 px-1 text-center">
             <p className="font-rajdhani text-[11px] tracking-[0.4em] text-cyan-200/70">ROOM {state.code}</p>
             <p className="font-rajdhani text-[10px] tracking-[0.25em] text-amber-200/70">STAKE: ◇ {stake.toLocaleString()}</p>
-            {stake > 0 && <p className="font-rajdhani text-[10px] tracking-[0.25em] text-cyan-200/70">POT: ◇ {(stake * count).toLocaleString()}</p>}
-            <p className={`font-chakra text-sm font-bold tracking-[0.25em] ${myTurn ? 'text-cyan-200' : 'text-white/40'}`}>
-              {state.status === 'waiting' ? 'WAITING FOR RIVAL' : myTurn ? 'YOUR TURN' : isSpectator ? 'SPECTATING' : 'RIVAL TURN'}
-            </p>
+            {stake > 0 && <p className="font-rajdhani text-[10px] tracking-[0.25em] text-cyan-200/70">POT: ◇ {pot.toLocaleString()}</p>}
+            <p className={`turn-status ${myTurn ? 'is-mine' : state.status === 'playing' ? 'is-turn' : ''}`}>{turnLabel}</p>
           </div>
 
           <div className="flex items-center justify-end gap-2">
@@ -424,12 +462,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           ) : (
             <div className="squad-hands">
               {handSeats.map((handSeat) => (
-                <div key={handSeat} className={`squad-hand ${state.status === 'playing' && state.turn === handSeat ? 'is-active' : ''}`}>
-                  <span className="squad-hand-name">P{handSeat + 1} · {state.players[handSeat]?.name || 'WAITING'} · {state.scores[handSeat] ?? 0} PTS</span>
-                  <div className="flex items-center justify-center gap-0.5">
-                    {(state.players[handSeat]?.hand ?? []).map((card) => <Card key={card.id} card={card} small />)}
-                  </div>
-                </div>
+                <SquadHand key={handSeat} state={state} seat={handSeat} active={state.status === 'playing' && state.turn === handSeat} />
               ))}
             </div>
           )}
@@ -601,7 +634,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             className="chat-drawer"
           >
             <div className="drawer-head">
-              <span>COMMS</span>
+              <span>COMMS · SPECTATORS: {state.spectators?.length ?? 0}</span>
               <button className="drawer-close" onClick={() => setChatOpen(false)} aria-label="Close chat">✕</button>
             </div>
             <ChatPanel
