@@ -39,6 +39,23 @@ type PointerStart = { cardId: string; startX: number; startY: number; moved: boo
 const fanAngle = (index: number, total: number) =>
   total <= 1 ? 0 : (index - (total - 1) / 2) * (8 / (total - 1))
 
+function EyeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="hud-icon-svg" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 12s3.5-6.2 9.5-6.2S21.5 12 21.5 12s-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </svg>
+  )
+}
+
+function ChatBubbleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="hud-icon-svg" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-8.2L7 21v-3.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5Z" />
+    </svg>
+  )
+}
+
 function RollingChips({ value }: { value: number }) {
   return (
     <span className="chip-number">
@@ -87,10 +104,10 @@ function PlayerHud({ points, status, active, variant, name, position, seat, glyp
   )
 }
 
-function SquadHand({ state, seat, active }: { state: RoomView; seat: Seat; active: boolean }) {
+function SquadHand({ state, seat, active, position = 'top' }: { state: RoomView; seat: Seat; active: boolean; position?: 'top' | 'bottom' }) {
   const player = state.players[seat]
   return (
-    <div className={`squad-hand ${active ? 'is-active' : ''}`}>
+    <div className={`squad-hand ${active ? 'is-active' : ''} ${position === 'bottom' ? 'is-bottom' : ''}`}>
       <div className="squad-hand-label">
         <AvatarFrame variant={active ? 'cyan' : 'silver'} className="squad-hand-avatar" active={active} glyphId={player?.glyphId} avatarUrl={player?.avatarUrl} />
         <span className="squad-seat-pill">P{seat + 1}</span>
@@ -214,6 +231,10 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const hand = isSpectator ? [] : visibleCards(state.players[seat]?.hand ?? [])
   const opponentHand = state.players[opponent]?.hand ?? []
   const handSeats = state.players.map((_, index) => index as Seat).filter((index) => isSpectator || index !== seat)
+  const spectatorTopCount = count === 2 ? 1 : 2
+  const topHandSeats = handSeats.slice(0, spectatorTopCount)
+  const bottomHandSeats = handSeats.slice(spectatorTopCount)
+  const spectatorCount = state.spectators?.length ?? 0
   const playerNames = state.players.map((player) => player.name || 'AWAITING TENNO')
   const playable = playableCards(hand, state.board)
   const fresh = state.drawnThisTurn?.[seat] ?? []
@@ -383,12 +404,16 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         />
       )}
 
-      <div className="table-grid-compact relative z-10 mx-auto grid h-full w-full max-w-[177.78vh] grid-rows-[13%_17%_31%_25%_14%] px-[2.5%]">
+      <div className={`table-grid-compact ${isSpectator ? 'table-grid-spectator' : ''} relative z-10 mx-auto grid h-full w-full max-w-[177.78vh] grid-rows-[13%_17%_31%_25%_14%] px-[2.5%]`}>
         {/* Top HUD */}
-        <div className="grid grid-cols-3 items-start pt-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {squadBadge && <span className="squad-badge">{squadBadge}</span>}
-            {isSpectator && <span className="spectator-badge">SPECTATING — ROOM {state.code} · {playerNames.join(' vs ')}</span>}
+        <div className="table-top-hud grid grid-cols-3 items-start pt-3">
+          <div className="table-top-left min-w-0">
+            <div className={`table-top-left-inner ${isSpectator ? 'is-spectator' : ''}`}>
+              {squadBadge && <span className="squad-badge">{squadBadge}</span>}
+              {isSpectator && (
+                <span className="spectator-badge" title={playerNames.join(' vs ')}>SPECTATING · ROOM {state.code}</span>
+              )}
+            </div>
           </div>
           <div className="flex min-w-0 flex-col items-center gap-1 px-1 text-center">
             <p className="font-rajdhani text-[11px] tracking-[0.4em] text-cyan-200/70">ROOM {state.code}</p>
@@ -397,13 +422,14 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             <p className={`turn-status ${myTurn ? 'is-mine' : state.status === 'playing' ? 'is-turn' : ''}`}>{turnLabel}</p>
           </div>
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="table-top-controls flex min-w-0 items-center justify-end gap-2">
             {!isSpectator && (
               <div className="relative flex items-center">
                 <button
                   className={`currency-pill currency-trigger ${chipPulse ? 'is-chip-gain' : ''}`}
                   onClick={() => setShowStore(true)}
                   aria-label="Open chip store"
+                  title="Open chip store"
                 >
                   <svg viewBox="0 0 24 24" className="h-5 w-5 text-cyan-300 drop-shadow-[0_0_6px_#00d8ff]" fill="currentColor" aria-hidden="true">
                     <path d="M12 1 22 12 12 23 2 12Z" opacity="0.85" />
@@ -428,45 +454,68 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               </div>
             )}
             <button
-              className={`hud-toggle ${unreadChat > 0 ? 'is-unread' : ''}`}
+              className={`hud-toggle hud-icon ${unreadChat > 0 ? 'is-unread' : ''}`}
               onClick={() => { setRosterOpen(false); setChatOpen((open) => !open) }}
-              aria-label="Toggle chat"
+              aria-label={unreadChat > 0 ? `Toggle chat, ${unreadChat} unread` : 'Toggle chat'}
+              title={unreadChat > 0 ? `Chat (${unreadChat} unread)` : 'Chat'}
+              data-unread={unreadChat}
             >
-              CHAT{unreadChat > 0 ? ` (${unreadChat})` : ''}
+              <ChatBubbleIcon />
+              {unreadChat > 0 && <span className="hud-unread-dot" aria-hidden="true" />}
             </button>
-            {!isSpectator && (
-              <button className="hud-toggle" onClick={() => { setChatOpen(false); setRosterOpen((open) => !open) }} aria-label="Toggle player and spectator list">
-                SPECTATORS: {state.spectators?.length ?? 0}
+            <button
+              className={`hud-toggle hud-icon hud-eye ${rosterOpen ? 'is-active' : ''}`}
+              onClick={() => { setChatOpen(false); setRosterOpen((open) => !open) }}
+              aria-label={`Toggle roster and spectators (${spectatorCount})`}
+              title={`Spectators: ${spectatorCount} — open list`}
+            >
+              <EyeIcon />
+              <span className="hud-count">{spectatorCount}</span>
+            </button>
+            {isSpectator && (
+              <button className="hud-toggle hud-icon-text is-leave" onClick={onLeave} title="Leave spectate" aria-label="Leave spectate">
+                LEAVE SPECTATE
               </button>
             )}
-            {isSpectator && <button className="hud-toggle is-leave" onClick={onLeave}>LEAVE SPECTATE</button>}
-            {!isSpectator && <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings">⚙</button>}
+            {!isSpectator && (
+              <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings" title="Settings">⚙</button>
+            )}
             <FullscreenButton />
           </div>
         </div>
 
         {/* Opponent hand, above the top rail. */}
-        <div className="opponent-hand flex items-center justify-center gap-1">
-          {count === 2 && !isSpectator ? (
-            opponentHand.map((card, index) => (
-              <motion.div
-                key={card.id}
-                initial={{ y: -50, opacity: 0, rotate: 0 }}
-                animate={{ y: 0, opacity: 1, rotate: (index - (opponentHand.length - 1) / 2) * 2.5 }}
-                transition={{ delay: index * 0.06, type: 'spring', stiffness: 220, damping: 20 }}
-                className="scale-90"
-              >
-                <Card card={card} small />
-              </motion.div>
-            ))
-          ) : (
+        {isSpectator ? (
+          <div className="spectator-hands spectator-hands--top">
             <div className="squad-hands">
-              {handSeats.map((handSeat) => (
-                <SquadHand key={handSeat} state={state} seat={handSeat} active={state.status === 'playing' && state.turn === handSeat} />
+              {topHandSeats.map((handSeat) => (
+                <SquadHand key={handSeat} state={state} seat={handSeat} position="top" active={state.status === 'playing' && state.turn === handSeat} />
               ))}
             </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="opponent-hand flex items-center justify-center gap-1">
+            {count === 2 ? (
+              opponentHand.map((card, index) => (
+                <motion.div
+                  key={card.id}
+                  initial={{ y: -50, opacity: 0, rotate: 0 }}
+                  animate={{ y: 0, opacity: 1, rotate: (index - (opponentHand.length - 1) / 2) * 2.5 }}
+                  transition={{ delay: index * 0.06, type: 'spring', stiffness: 220, damping: 20 }}
+                  className="scale-90"
+                >
+                  <Card card={card} small />
+                </motion.div>
+              ))
+            ) : (
+              <div className="squad-hands">
+                {handSeats.map((handSeat) => (
+                  <SquadHand key={handSeat} state={state} seat={handSeat} active={state.status === 'playing' && state.turn === handSeat} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Center track */}
         <div className="relative flex items-center justify-center gap-[2px] px-1">
@@ -541,12 +590,18 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             </AnimatePresence>
           </div>
         ) : (
-          <div className="flex items-end justify-center">
-            <p className="spectator-note">SPECTATOR VIEW · READ ONLY</p>
+          <div className="spectator-hands spectator-hands--bottom">
+            <div className="squad-hands">
+              {bottomHandSeats.map((handSeat) => (
+                <SquadHand key={handSeat} state={state} seat={handSeat} position="bottom" active={state.status === 'playing' && state.turn === handSeat} />
+              ))}
+            </div>
           </div>
         )}
 
       </div>
+
+      {isSpectator && <p className="spectator-note" role="note">SPECTATOR VIEW · READ ONLY</p>}
 
       {/* Bottom-right discard / trade cluster */}
       {!isSpectator && (
@@ -602,14 +657,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         </div>
       )}
 
-      {isSpectator && (
-        <div className="spectator-roster">
-          <RosterList state={state} />
-        </div>
-      )}
-
       <AnimatePresence>
-        {rosterOpen && !isSpectator && (
+        {rosterOpen && (
           <motion.div
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
