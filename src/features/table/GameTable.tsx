@@ -9,6 +9,7 @@ import { ChatPanel, useRoomChat } from '../../components/ui/ChatPanel'
 import { ChipStoreModal } from '../../components/modals/ChipStoreModal'
 import { DiamondSlot } from '../../components/ui/DiamondSlot'
 import { FullscreenButton } from '../../components/ui/FullscreenButton'
+import { ProfileModal } from '../../components/modals/ProfileModal'
 import { SettingsModal } from '../../components/modals/SettingsModal'
 import { TableEnvironment } from '../../components/ui/TableEnvironment'
 
@@ -23,11 +24,13 @@ type Props = {
   chatTransport?: GameTransport
   initialChat?: ChatMessage[]
   profile?: Profile | null
-  onProfileChange?: (profile: Profile) => void
+  onProfileChange?: (profile: Profile | null) => void
   onLogout?: () => void
   isOnline?: boolean
   transportLabel?: string
   disconnected?: boolean
+  // Local, P2P host, or the Cloud current player may fire the turn timeout.
+  timeoutAuthority?: boolean
 }
 
 type Flash = { text: string; token: number }
@@ -147,11 +150,12 @@ function RosterList({ state }: { state: RoomView }) {
   )
 }
 
-export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected }: Props) {
+export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected, timeoutAuthority = false }: Props) {
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null)
   const [discardOver, setDiscardOver] = useState(false)
   const [showStore, setShowStore] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showProfile, setShowProfile] = useState(false)
   const [adState, setAdState] = useState<AdState>({ claims: 0, cooldownUntil: 0 })
   const [chipGain, setChipGain] = useState<ChipGain | null>(null)
   const [chipPulse, setChipPulse] = useState(false)
@@ -161,10 +165,12 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [flash, setFlash] = useState<Flash | null>(null)
   const [discardBurst, setDiscardBurst] = useState<number | null>(null)
   const [dragOnly, setDragOnly] = useState(() => localStorage.getItem('portau.dragOnly') === 'true')
+  const [turnTimer, setTurnTimer] = useState(() => localStorage.getItem('portau.turnTimer') !== 'false')
   const [discardInvalid, setDiscardInvalid] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState(false)
   const [seenChat, setSeenChat] = useState(() => initialChat?.length ?? 0)
+  const [now, setNow] = useState(() => Date.now())
 
   const isSpectator = role === 'spectator' || Boolean(state.spectatorMode)
   const chatName = profile?.username || (isSpectator ? 'SPECTATOR' : 'TENNO')
@@ -182,12 +188,35 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const pointerStart = useRef<PointerStart | null>(null)
   const suppressClick = useRef(false)
 
-  const uiBlocked = showStore || showSettings
+  const uiBlocked = showStore || showSettings || showProfile
+  const turnLimit = state.turnLimitSec ?? 0
+  const turnStarted = state.turnStartedAt ?? 0
+  const timeoutKeyRef = useRef('')
 
   useEffect(() => {
     onUiBlockedChange?.(uiBlocked)
     return () => onUiBlockedChange?.(false)
   }, [uiBlocked, onUiBlockedChange])
+
+  useEffect(() => {
+    if (turnLimit <= 0) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 250)
+    return () => window.clearInterval(timer)
+  }, [turnLimit, state.turn, turnStarted, state.status])
+
+  const secondsLeft = turnLimit > 0 && state.status === 'playing'
+    ? Math.min(turnLimit, Math.max(0, Math.ceil((turnStarted + turnLimit * 1000 - now) / 1000)))
+    : null
+  const urgentTimer = secondsLeft !== null && secondsLeft <= 10
+
+  useEffect(() => {
+    if (!timeoutAuthority || isSpectator || state.status !== 'playing' || turnLimit <= 0 || secondsLeft === null || secondsLeft > 0) return
+    const key = `${state.turn}:${turnStarted}`
+    if (timeoutKeyRef.current === key) return
+    timeoutKeyRef.current = key
+    onAction({ type: 'timeout', seat: state.turn })
+  }, [timeoutAuthority, isSpectator, state.status, turnLimit, secondsLeft, state.turn, turnStarted, onAction])
 
   useEffect(() => () => {
     window.clearTimeout(invalidTimer.current)
@@ -324,6 +353,11 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     localStorage.setItem('portau.dragOnly', String(value))
   }
 
+  const setTurnTimerPref = (value: boolean) => {
+    setTurnTimer(value)
+    localStorage.setItem('portau.turnTimer', String(value))
+  }
+
   const startPointerDrag = (event: ReactPointerEvent<HTMLDivElement>, cardId: string) => {
     if (!canAct || event.button !== 0) return
     pointerStart.current = { cardId, startX: event.clientX, startY: event.clientY, moved: false }
@@ -420,6 +454,11 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             <p className="font-rajdhani text-[10px] tracking-[0.25em] text-amber-200/70">STAKE: ◇ {stake.toLocaleString()}</p>
             {stake > 0 && <p className="font-rajdhani text-[10px] tracking-[0.25em] text-cyan-200/70">POT: ◇ {pot.toLocaleString()}</p>}
             <p className={`turn-status ${myTurn ? 'is-mine' : state.status === 'playing' ? 'is-turn' : ''}`}>{turnLabel}</p>
+            {secondsLeft !== null && (
+              <p className={`turn-timer ${urgentTimer ? 'is-urgent' : ''}`} aria-label={`Turn timer ${secondsLeft} seconds`}>
+                ⏱ {secondsLeft}s
+              </p>
+            )}
           </div>
 
           <div className="table-top-controls flex min-w-0 items-center justify-end gap-2">
@@ -770,6 +809,23 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             transportLabel={transportLabel}
             dragOnly={dragOnly}
             onDragOnlyChange={setDragOnlyPref}
+            turnTimer={turnTimer}
+            onTurnTimerChange={setTurnTimerPref}
+            onOpenProfile={() => { setShowSettings(false); setShowProfile(true) }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showProfile && profile && (
+          <ProfileModal
+            profile={profile}
+            onClose={() => setShowProfile(false)}
+            onProfileChange={(next) => {
+              onProfileChange?.(next)
+              if (!next) setShowProfile(false)
+            }}
+            onOpenStore={() => { setShowProfile(false); setShowStore(true) }}
           />
         )}
       </AnimatePresence>

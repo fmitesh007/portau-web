@@ -85,8 +85,10 @@ export function createRoom(
   isPublic = false,
   bet = 0,
   playerCount: PlayerCount = 2,
+  turnLimitSec = 45,
 ): RoomState {
   const count = Math.max(2, Math.min(4, playerCount)) as PlayerCount
+  const limit = Number.isFinite(turnLimitSec) ? Math.max(0, Math.floor(turnLimitSec)) : 45
   const deck = createDeck()
   // Jokers cannot open the board; deal another normal card instead.
   const openingIndex = deck.findIndex((card) => !isJoker(card))
@@ -116,6 +118,8 @@ export function createRoom(
     draws: Array<number>(count).fill(TRADES_PER_TURN),
     drawnThisTurn: Array.from({ length: count }, () => []),
     turn: 0,
+    turnStartedAt: Date.now(),
+    turnLimitSec: limit,
     status: players.every((player) => player.name) ? 'playing' : 'waiting',
     winner: null,
     revision: 1,
@@ -134,6 +138,7 @@ function resetMatch(state: RoomState): RoomState {
     state.isPublic,
     state.bet ?? 0,
     count,
+    state.turnLimitSec,
   )
   state.players.forEach((old, seat) => {
     const next = fresh.players[seat]
@@ -174,6 +179,26 @@ export function playableCards(hand: CardView[], board: (Card | null)[]): Card[] 
   })
 }
 
+export function hasPlayableCard(state: RoomState, seat: Seat): boolean {
+  const hand = state.players[seat]?.hand ?? []
+  const hasOpenSlot = state.board.some((slot) => !slot)
+  return hand.some((card) => {
+    if (isHiddenCard(card)) return false
+    if (isJoker(card)) return hasOpenSlot
+    const slot = rankIndex(card.rank)
+    if (slot < 0) return false
+    const occupant = state.board[slot]
+    return !occupant || isJoker(occupant)
+  })
+}
+
+export function canPlayerTradeAny(state: RoomState, seat: Seat): boolean {
+  const hand = state.players[seat]?.hand ?? []
+  const draws = state.draws?.[seat] ?? TRADES_PER_TURN
+  const fresh = state.drawnThisTurn?.[seat] ?? []
+  return (state.scores[seat] ?? 0) >= 1 && draws > 0 && hand.some((card) => !fresh.includes(card.id))
+}
+
 function clone(state: RoomState): RoomState {
   const count = state.players.length
   return {
@@ -194,6 +219,7 @@ function clone(state: RoomState): RoomState {
 function endTurn(next: RoomState, seat: Seat): void {
   const count = next.players.length
   next.turn = ((seat + 1) % count) as Seat
+  next.turnStartedAt = Date.now()
   next.draws[next.turn] = TRADES_PER_TURN
   next.drawnThisTurn[next.turn] = []
 }
@@ -286,7 +312,10 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
       chips,
       isBot: 'isBot' in action ? Boolean(action.isBot) : false,
     })
-    if (next.players.every((player) => player.name)) next.status = 'playing'
+    if (next.players.every((player) => player.name) && next.status !== 'playing') {
+      next.status = 'playing'
+      next.turnStartedAt = Date.now()
+    }
     next.revision++
     return next
   }
@@ -307,6 +336,20 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     const next = clone(state)
     endTurn(next, action.seat)
     next.revision++
+    return next
+  }
+
+  if (action.type === 'timeout') {
+    const next = clone(state)
+    const hand = next.players[action.seat].hand
+    next.discardPile = [...(next.discardPile ?? []), ...hand]
+    next.players[action.seat].hand = []
+    for (let i = 0; i < 4; i++) {
+      if (!drawOne(next, action.seat)) break
+    }
+    endTurn(next, action.seat)
+    next.revision++
+    finishIfDone(next)
     return next
   }
 
@@ -356,6 +399,13 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     if (drawn) next.drawnThisTurn![action.seat].push(drawn.id)
     next.scores[action.seat] -= 1
     next.draws[action.seat] -= 1
+    // No playable card and no legal trade left: end the turn automatically instead of deadlocking.
+    if (!hasPlayableCard(next, action.seat) && !canPlayerTradeAny(next, action.seat)) {
+      while (next.players[action.seat].hand.length < 4) {
+        if (!drawOne(next, action.seat)) break
+      }
+      endTurn(next, action.seat)
+    }
     next.revision++
     finishIfDone(next)
     return next

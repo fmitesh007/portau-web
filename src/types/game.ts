@@ -32,6 +32,7 @@ export interface Profile {
   chips: number
   glyphId: string
   avatarUrl?: string
+  email?: string
   isGuest?: boolean
 }
 
@@ -102,6 +103,9 @@ export interface RoomState {
   // Cards drawn by each player during the current turn; these cannot be traded again this turn.
   drawnThisTurn: string[][]
   turn: Seat
+  // Epoch ms when the current turn began; turnLimitSec 0 disables the timer.
+  turnStartedAt?: number
+  turnLimitSec?: number
   status: 'waiting' | 'playing' | 'finished'
   winner: Seat | null
   winningSeats?: Seat[]
@@ -129,6 +133,7 @@ export type GameAction =
   | { type: 'tradeAll'; seat: Seat }
   | { type: 'addChips'; seat: Seat; amount: number }
   | { type: 'pass'; seat: Seat }
+  | { type: 'timeout'; seat: Seat }
   | { type: 'rematch' }
   | { type: 'rematchVote'; seat: Seat; playerId: string }
 

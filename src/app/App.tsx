@@ -163,6 +163,12 @@ export default function App() {
   const authGate = authReady && !profile && (
     <AuthModal profile={null} onProfileChange={changeProfile} onLogout={() => changeProfile(null)} />
   )
+  const timeoutAuthority = Boolean(
+    session && room && session.role !== 'spectator' && (
+      session.mode === 'local' ||
+      (cloudMode ? session.seat === room.turn : Boolean(session.isHost))
+    ),
+  )
 
   return (
     <>
@@ -185,6 +191,7 @@ export default function App() {
           isOnline={session.mode === 'online'}
           transportLabel={transportLabel}
           disconnected={disconnected}
+          timeoutAuthority={timeoutAuthority}
         />
       )}
       {authGate}

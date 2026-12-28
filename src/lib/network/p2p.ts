@@ -329,6 +329,7 @@ export async function createP2PQuickHost(
   host: PlayerIdentity & { chips: number },
   gameMode: GameMode,
   hostPref: number,
+  turnLimitSec = 45,
 ): Promise<P2PTransport> {
   const peer = new Peer(id)
   const transport = new P2PTransport(peer, null, 'host')
@@ -349,7 +350,7 @@ export async function createP2PQuickHost(
     const onHello = (data: unknown) => {
       if (!isHelloMessage(data) || transport.currentState) return
       const bet = reconcileBet(hostPref, host.chips, data.preferredBet, data.chips)
-      const room = createRoom(makeCode(), [host.name, data.name], gameMode, [host.chips, data.chips], true, bet)
+      const room = createRoom(makeCode(), [host.name, data.name], gameMode, [host.chips, data.chips], true, bet, 2, turnLimitSec)
       room.players[0] = { ...room.players[0], ...host, chips: host.chips, isBot: false }
       room.players[1] = { ...room.players[1], name: data.name, profileId: data.profileId, glyphId: data.glyphId, avatarUrl: data.avatarUrl, chips: data.chips, isBot: false }
       room.status = 'playing'

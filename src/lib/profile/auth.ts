@@ -13,6 +13,8 @@ type LocalAccount = {
   chips: number
   glyphId: string
   avatarUrl?: string
+  // Username salt from pre-id-salt hashes, kept until a successful login migrates the hash.
+  legacySalt?: string
 }
 
 const emailFor = (username: string) => `${username.trim().toLowerCase()}@portau.local`
@@ -50,8 +52,8 @@ function accountToProfile(account: LocalAccount): Profile {
 }
 
 // Device-local only; this hash is not cloud security and must never be used as such.
-async function hashPassword(usernameLower: string, password: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${usernameLower}:${password}`))
+async function hashPassword(salt: string, password: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}:${password}`))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
@@ -101,6 +103,7 @@ export async function loadProfile(): Promise<Profile | null> {
     chips: row.chips ?? STARTING_CHIPS,
     glyphId: row.glyph_id ?? 'lotus',
     avatarUrl: row.avatar_url ?? undefined,
+    email: data.session.user.email ?? undefined,
   }
 }
 
@@ -112,10 +115,11 @@ export async function register(username: string, password: string): Promise<Prof
   if (!supabase) {
     const accounts = readAccounts()
     if (accounts[lower]) throw new Error('Account already exists')
+    const id = `local-${lower}`
     const account: LocalAccount = {
-      id: `local-${lower}`,
+      id,
       username: name,
-      passHash: await hashPassword(lower, password),
+      passHash: await hashPassword(id, password),
       chips: STARTING_CHIPS,
       glyphId: 'lotus',
     }
@@ -138,9 +142,21 @@ export async function login(username: string, password: string): Promise<Profile
   const name = username.trim()
   if (!name || !password) throw new Error('Enter a username and password')
   if (!supabase) {
-    const account = readAccounts()[name.toLowerCase()]
-    if (!account || account.passHash !== (await hashPassword(name.toLowerCase(), password))) {
-      throw new Error('Incorrect username or password')
+    const lower = name.toLowerCase()
+    const accounts = readAccounts()
+    let account = accounts[lower]
+    if (!account) throw new Error('Incorrect username or password')
+    const salted = await hashPassword(account.id, password)
+    if (account.passHash !== salted) {
+      const legacySalt = account.legacySalt ?? account.username.toLowerCase()
+      if (account.passHash !== (await hashPassword(legacySalt, password))) {
+        throw new Error('Incorrect username or password')
+      }
+      // Transparently move legacy username-salted hashes to the immutable account id salt.
+      account = { ...account, passHash: salted }
+      delete account.legacySalt
+      accounts[lower] = account
+      writeAccounts(accounts)
     }
     const profile = accountToProfile(account)
     localStorage.setItem(CURRENT_KEY, JSON.stringify(profile))
@@ -153,6 +169,78 @@ export async function login(username: string, password: string): Promise<Profile
   if (!profile) throw new Error('Profile not found for this account')
   return profile
 }
+
+export async function updateUsername(profile: Profile, newUsername: string): Promise<Profile> {
+  const name = newUsername.trim()
+  if (name.length < 3 || name.length > 20) throw new Error('Username must be 3–20 characters')
+  if (supabase && !profile.isGuest) {
+    const { data: taken, error: checkError } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('username', name)
+      .neq('id', profile.id)
+      .maybeSingle()
+    if (checkError) throw checkError
+    if (taken) throw new Error('Username already taken')
+    const { error } = await supabase
+      .from('profiles')
+      .update({ username: name, updated_at: new Date().toISOString() })
+      .eq('id', profile.id)
+    if (error) throw error
+    return { ...profile, username: name }
+  }
+  const accounts = readAccounts()
+  const lower = name.toLowerCase()
+  if (accounts[lower] && accounts[lower].id !== profile.id) throw new Error('Username already taken')
+  if (profile.isGuest) {
+    const next = { ...profile, username: name }
+    await saveProfile(next)
+    return next
+  }
+  const entry = Object.entries(accounts).find(([, account]) => account.id === profile.id)
+  if (!entry) throw new Error('Account not found')
+  const [oldKey, account] = entry
+  delete accounts[oldKey]
+  accounts[lower] = {
+    ...account,
+    username: name,
+    legacySalt: account.legacySalt ?? account.username.toLowerCase(),
+  }
+  writeAccounts(accounts)
+  const next = { ...profile, username: name }
+  await saveProfile(next)
+  return next
+}
+
+export async function changePassword(profile: Profile, currentPassword: string, newPassword: string): Promise<void> {
+  if (newPassword.length < 6) throw new Error('New password must be at least 6 characters')
+  if (profile.isGuest) throw new Error('Create an account to manage a password')
+  if (supabase) {
+    const { error: authError } = await supabase.auth.signInWithPassword({ email: emailFor(profile.username), password: currentPassword })
+    if (authError) throw new Error('Current password is incorrect')
+    const { error } = await supabase.auth.updateUser({ password: newPassword })
+    if (error) throw error
+    return
+  }
+  const accounts = readAccounts()
+  const entry = Object.entries(accounts).find(([, account]) => account.id === profile.id)
+  if (!entry) throw new Error('Account not found')
+  const [key, account] = entry
+  const salted = await hashPassword(account.id, currentPassword)
+  const legacySalt = account.legacySalt ?? account.username.toLowerCase()
+  const valid = account.passHash === salted || account.passHash === (await hashPassword(legacySalt, currentPassword))
+  if (!valid) throw new Error('Current password is incorrect')
+  const updated: LocalAccount = { ...account, passHash: await hashPassword(account.id, newPassword) }
+  delete updated.legacySalt
+  accounts[key] = updated
+  writeAccounts(accounts)
+}
+
+// TODO(email/OTP): enable once email delivery is configured in Supabase Auth.
+// await supabase.auth.updateUser({ email })
+// await supabase.auth.signInWithOtp({ email })
+// await supabase.auth.verifyOtp({ email, token, type: 'email' })
+// await supabase.auth.resetPasswordForEmail(email)
 
 export async function continueAsGuest(username: string): Promise<Profile> {
   const profile = guestProfile(username.trim() || 'TENNO')

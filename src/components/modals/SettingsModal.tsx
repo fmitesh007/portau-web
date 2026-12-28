@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { GameMode, Profile } from '../../types/game'
-import { AvatarGlyphPicker } from '../ui/AvatarGlyphPicker'
+import { AvatarFrame } from '../ui/AvatarFrame'
 import { AuthModal } from './AuthModal'
 
 type Tab = 'how' | 'rules' | 'controls' | 'profile' | 'session'
@@ -10,6 +10,9 @@ type Props = {
   gameMode: GameMode
   dragOnly: boolean
   onDragOnlyChange: (value: boolean) => void
+  turnTimer: boolean
+  onTurnTimerChange: (value: boolean) => void
+  onOpenProfile?: () => void
   onClose: () => void
   onLeave: () => void
   profile?: Profile | null
@@ -50,7 +53,7 @@ const TABS: [Tab, string][] = [
   ['session', 'SESSION'],
 ]
 
-export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
+export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turnTimer, onTurnTimerChange, onOpenProfile, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
   const [tab, setTab] = useState<Tab>('how')
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
 
@@ -108,6 +111,17 @@ export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, onCl
                 <button
                   type="button"
                   role="switch"
+                  aria-checked={turnTimer}
+                  className={`settings-toggle ${turnTimer ? 'is-on' : ''}`}
+                  onClick={() => onTurnTimerChange(!turnTimer)}
+                >
+                  <span className="settings-key">TURN TIMER (45S)</span>
+                  <span className="settings-toggle-state">{turnTimer ? 'ON' : 'OFF'}</span>
+                </button>
+                <p className="settings-hint">ON: 45 seconds per turn, auto-ends turn on timeout. OFF: unlimited turn time.</p>
+                <button
+                  type="button"
+                  role="switch"
                   aria-checked={dragOnly}
                   className={`settings-toggle ${dragOnly ? 'is-on' : ''}`}
                   onClick={() => onDragOnlyChange(!dragOnly)}
@@ -131,8 +145,11 @@ export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, onCl
                       <span className="settings-key">CHIPS</span>
                       <span className="settings-value">{profile.chips.toLocaleString()}</span>
                     </div>
-                    <AvatarGlyphPicker profile={profile} onChange={(next) => onProfileChange?.(next)} />
-                    <button className="store-button settings-leave" onClick={onLogout}>SIGN OUT</button>
+                    <div className="settings-profile-summary">
+                      <AvatarFrame variant="cyan" className="h-10 w-10" glyphId={profile.glyphId} avatarUrl={profile.avatarUrl} />
+                      <span className="settings-hint">{profile.isGuest ? 'Guest profile — saved on this device only.' : 'Full account'}</span>
+                    </div>
+                    <button className="store-button" onClick={onOpenProfile}>OPEN PROFILE PANEL</button>
                   </>
                 ) : (
                   <AuthModal

@@ -14,11 +14,14 @@ import {
 } from '../../lib/network/supabase'
 import { createP2PHost, createP2PQuickHost, joinP2P, joinP2PQuick, PEER_ID_UNAVAILABLE } from '../../lib/network/p2p'
 import { cloudMode, transportLabel } from '../../lib/network/transport'
+import { saveProfile } from '../../lib/profile/auth'
 import type { GameMode, GameTransport, PlayerCount, Profile, RoomState, Seat, Session } from '../../types/game'
 import { AvatarFrame } from '../../components/ui/AvatarFrame'
 import { AuthModal } from '../../components/modals/AuthModal'
 import { ChatPanel, useRoomChat } from '../../components/ui/ChatPanel'
+import { ChipStoreModal } from '../../components/modals/ChipStoreModal'
 import { FullscreenButton } from '../../components/ui/FullscreenButton'
+import { ProfileModal } from '../../components/modals/ProfileModal'
 import { StakeModal } from '../../components/modals/StakeModal'
 
 type Props = {
@@ -31,6 +34,7 @@ type Screen = 'modes' | 'custom' | 'waiting' | 'searching'
 type CustomTab = 'create' | 'join'
 
 const savedMode = (): GameMode => (localStorage.getItem('portau.gamemode') === 'blind_hand' ? 'blind_hand' : 'standard')
+const savedTurnLimit = (): number => (localStorage.getItem('portau.turnTimer') === 'false' ? 0 : 45)
 const roomId = (code: string) => `portau-room-${code}`
 const quickId = (mode: GameMode) => `portau-qm-${mode}`
 const ROOM_NOT_FOUND = 'Room not found or already started'
@@ -54,6 +58,9 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
+  const [showProfile, setShowProfile] = useState(false)
+  const [showStore, setShowStore] = useState(false)
+  const [adState, setAdState] = useState({ claims: 0, cooldownUntil: 0 })
   const [room, setRoom] = useState<RoomState | null>(null)
   const [copied, setCopied] = useState(false)
   const [elapsed, setElapsed] = useState(0)
@@ -120,7 +127,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     const roomCode = makeCode()
     const names = Array.from({ length: count }, (_, seat) => (seat === 0 ? playerName : 'CEPHALON HONRA'))
     const stacks = Array.from({ length: count }, (_, seat) => (seat === 0 ? chips : Math.max(STARTING_CHIPS, amount)))
-    const fresh = createRoom(roomCode, names, gameMode, stacks, false, amount, count)
+    const fresh = createRoom(roomCode, names, gameMode, stacks, false, amount, count, savedTurnLimit())
     fresh.players[0] = { ...fresh.players[0], ...identity, isBot: false }
     for (let seat = 1; seat < count; seat++) fresh.players[seat].isBot = true
     setError('')
@@ -134,7 +141,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
       const roomCode = makeCode()
       const names = [playerName, ...Array.from({ length: playerCount - 1 }, () => '')]
       const stacks = [chips, ...Array.from({ length: playerCount - 1 }, () => Math.max(STARTING_CHIPS, amount))]
-      const fresh = createRoom(roomCode, names, gameMode, stacks, false, amount, playerCount)
+      const fresh = createRoom(roomCode, names, gameMode, stacks, false, amount, playerCount, savedTurnLimit())
       fresh.players[0] = { ...fresh.players[0], ...identity }
       const session: Session = { code: roomCode, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true }
       if (cloudMode) {
@@ -326,6 +333,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
           draws: named.map((seat) => base.draws?.[seat] ?? TRADES_PER_TURN),
           drawnThisTurn: named.map((seat) => base.drawnThisTurn?.[seat] ?? []),
           turn: 0,
+          turnStartedAt: Date.now(),
           status: 'playing',
           revision: base.revision + 1,
         }
@@ -352,7 +360,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
           return
         }
         const roomCode = makeCode()
-        const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], true, amount)
+        const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], true, amount, 2, savedTurnLimit())
         fresh.players[0] = { ...fresh.players[0], ...identity }
         await insertRoom(fresh, true)
         roomRef.current = fresh
@@ -363,7 +371,7 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
 
       const id = quickId(gameMode)
       try {
-        const transport = await createP2PQuickHost(id, identity, gameMode, amount)
+        const transport = await createP2PQuickHost(id, identity, gameMode, amount, savedTurnLimit())
         p2pRef.current = transport
         watchHostMatch(transport)
         roomRef.current = null
@@ -453,6 +461,13 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     }).catch(() => setError('Could not copy the room code'))
+  }
+
+  const grantChips = (amount: number) => {
+    if (!profile) return
+    const next = { ...profile, chips: profile.chips + amount }
+    onProfileChange(next)
+    void saveProfile(next).catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not save chips'))
   }
 
   // Waiting room listener: players and spectators see lobby updates, then enter the table on start.
@@ -559,12 +574,24 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             <p className={`transport-badge ${cloudMode ? '' : 'is-p2p'}`}>{transportLabel}</p>
           </div>
           <div className="lobby-account">
-            <AvatarFrame variant="cyan" className="h-10 w-10" glyphId={profile?.glyphId} avatarUrl={profile?.avatarUrl} />
-            <div className="text-left">
-              <p className="font-rajdhani text-xs tracking-widest text-white/80">{profile?.username || 'GUEST'}</p>
-              <p className="font-rajdhani text-[10px] tracking-widest text-cyan-200/60">{(profile?.chips ?? STARTING_CHIPS).toLocaleString()} CHIPS</p>
-            </div>
-            <button className="ghost-button" onClick={() => setShowAuth(true)}>SIGN IN / PROFILE</button>
+            {profile ? (
+              <button className="lobby-profile-pill" onClick={() => setShowProfile(true)} aria-label="Open profile" title="Open profile">
+                <AvatarFrame variant="cyan" className="h-10 w-10" glyphId={profile.glyphId} avatarUrl={profile.avatarUrl} />
+                <span className="lobby-profile-copy">
+                  <span className="lobby-profile-name">{profile.username}</span>
+                  <span className="lobby-profile-chips">◇ {profile.chips.toLocaleString()} CHIPS</span>
+                </span>
+              </button>
+            ) : (
+              <>
+                <AvatarFrame variant="cyan" className="h-10 w-10" />
+                <div className="text-left">
+                  <p className="font-rajdhani text-xs tracking-widest text-white/80">GUEST</p>
+                  <p className="font-rajdhani text-[10px] tracking-widest text-cyan-200/60">{STARTING_CHIPS.toLocaleString()} CHIPS</p>
+                </div>
+                <button className="ghost-button" onClick={() => setShowAuth(true)}>SIGN IN / REGISTER</button>
+              </>
+            )}
             <FullscreenButton />
           </div>
         </div>
@@ -773,6 +800,31 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
           onProfileChange={(next) => { onProfileChange(next); setShowAuth(false) }}
           onLogout={() => { onProfileChange(null); setShowAuth(false) }}
           onClose={() => setShowAuth(false)}
+        />
+      )}
+
+      {showProfile && profile && (
+        <ProfileModal
+          profile={profile}
+          onClose={() => setShowProfile(false)}
+          onProfileChange={(next) => {
+            onProfileChange(next)
+            if (!next) setShowProfile(false)
+          }}
+          onOpenStore={() => { setShowProfile(false); setShowStore(true) }}
+        />
+      )}
+
+      {showStore && (
+        <ChipStoreModal
+          balance={profile?.chips ?? chips}
+          adState={adState}
+          onClose={() => setShowStore(false)}
+          onGrant={grantChips}
+          onAdClaimed={() => setAdState((prev) => ({
+            claims: Math.min(prev.claims + 1, 3),
+            cooldownUntil: Date.now() + 30_000,
+          }))}
         />
       )}
     </main>

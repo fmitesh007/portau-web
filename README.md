@@ -35,9 +35,10 @@ Never commit `.env.local`, `.env`, or real keys. `.env.local.example` is the onl
 
 ## Accounts
 
-- **SIGN IN / PROFILE** works in both modes. Cloud mode uses Supabase Auth + `profiles`; P2P/Local mode stores registered accounts in browser-local storage.
+- The Lobby header shows a clickable profile pill (avatar, username, `◇ {chips} CHIPS`) when signed in; signed out it shows **SIGN IN / REGISTER**. The pill opens the **Profile** panel (`ProfileModal`) for avatar/glyph, username, password, **ADD CHIPS / STORE** (opens Tau Market), and **SIGN OUT**. Cloud mode uses Supabase Auth + `profiles`; P2P/Local mode stores registered accounts in browser-local storage.
 - Profiles store `username`, `chips` (default 100,000), `glyph_id`, and `avatar_url`; chips persist on every profile save.
-- Guest sessions work offline via `localStorage`. Select one of 8 glyphs under **PROFILE → AVATAR / GLYPH**.
+- Local password hashes are salted with the immutable account id, so changing your username never breaks login; legacy username-salted hashes are transparently migrated on the next successful login. Username and password changes are also available in Cloud mode.
+- Guest sessions work offline via `localStorage`. Select one of 8 glyphs under **PROFILE → AVATAR / GLYPH**. Guest profiles show a chips-saved-on-this-device hint and a **CREATE ACCOUNT / SIGN IN** bridge. Email, OTP login, and password reset are disabled placeholders (coming soon).
 - Avatar uploads work in both modes: Cloud uploads to the public `avatars` bucket; Local mode resizes to a 128x128 JPEG data URL (max 150KB after resize) and saves it to the local profile.
 - **REMOVE UPLOAD** restores the selected glyph.
 
@@ -77,10 +78,12 @@ Starting a bot match, creating a custom room, or quick match first opens the **M
 - **Trade 1 Card**: drag a card to the bottom-right discard plaque. Costs 1 point, up to 4 trades per turn, does not end the turn, and freshly drawn cards cannot be traded again in the same turn (`Fresh card cannot be traded this turn`). Turn state and fresh cards are tracked per seat in `draws[]` and `drawnThisTurn[][]`.
 - **Trade All & End Turn**: available only with no playable cards (`Requires no playable cards`), costs 0 points, discards the hand, draws 4, and ends the turn.
 - Playing a card or stealing a Joker ends the turn and refills your hand to 4 (as far as the deck allows). `PASS TURN` is disabled while you hold a playable card.
-- The match ends when all 13 slots are filled **or** the deck is exhausted, checked after `play`, `trade`, and `tradeAll` (never after `pass` only). Highest score wins; ties return stakes.
+- **Turn timer**: on by default (45 seconds), toggled under Settings → `CONTROLS / GAMEPLAY` (`portau.turnTimer`). New Bot / Custom Create / Quick Match rooms record `turnLimitSec` (45 or 0); joining an existing room uses its limit and rematches preserve it. The top-center `⏱ {n}s` countdown turns crimson and pulses at ≤10 seconds; at 0 the current player times out (local, P2P host, or Cloud current player), discards and refills their hand to 4, and advances the turn. Turning the timer off hides it and never times out.
+- **Stuck-hand auto-end**: after a single-card trade, if the player has no playable card and no legal trade left (no points, no trades, or only fresh cards), their turn ends automatically (hand refilled up to 4, next player's trades/fresh list reset).
+- The match ends when all 13 slots are filled **or** the deck is exhausted, checked after `play`, `trade`, `tradeAll`, and `timeout` (never after `pass` only). Highest score wins; ties return stakes.
 - Final screen shows the winner (or `DRAW`) and final scores, then **REMATCH (SAME ROOM)** or **LEAVE TO LOBBY** (spectators see **LEAVE SPECTATE** and no rematch). Online rematches collect `rematchVote`s from every human seat; bots accept automatically. Rematch preserves `playerCount`, mode, stake, seated identities/stacks, and spectators. Local bot matches restart instantly. The button becomes disabled `WAITING FOR OPPONENT...` after you vote.
 
-The top-right `⚙` button opens **Settings** with `HOW TO PLAY`, `RULES`, `CONTROLS / GAMEPLAY` (including `DRAG AND DROP ONLY`), `PROFILE`, and `SESSION` tabs (room code, active mode badge, and `LEAVE ROOM`).
+The top-right `⚙` button opens **Settings** with `HOW TO PLAY`, `RULES`, `CONTROLS / GAMEPLAY` (including `TURN TIMER (45S)` and `DRAG AND DROP ONLY`), `PROFILE` (summary plus **OPEN PROFILE PANEL**), and `SESSION` tabs (room code, active mode badge, and `LEAVE ROOM`).
 
 ## Chips and market
 
