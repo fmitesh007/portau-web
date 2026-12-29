@@ -1275,6 +1275,10 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               <EyeIcon />
               <span className="hud-count">{spectatorCount}</span>
             </button>
+            {!isSpectator && (
+              <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings" title="Settings">⚙</button>
+            )}
+            <FullscreenButton />
             {isSpectator && (
               <button className="hud-toggle hud-icon-text is-leave" onClick={onLeave} title="Leave spectate" aria-label="Leave spectate">
                 LEAVE SPECTATE
@@ -1329,10 +1333,6 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
                 </AnimatePresence>
               </div>
             )}
-            {!isSpectator && (
-              <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings" title="Settings">⚙</button>
-            )}
-            <FullscreenButton />
           </div>
         </div>
 
