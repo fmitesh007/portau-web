@@ -41,15 +41,19 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
   const [inviting, setInviting] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [localFriends, setLocalFriends] = useState(() => readLocalFriends())
 
   const load = async () => {
     try {
       const next = await fetchFriends(profile)
       setSnapshot(next)
+      setLoadError('')
       if (!cloud) setLocalFriends(readLocalFriends())
-    } catch {
+    } catch (err) {
       // Transient refresh failure keeps the last good list on screen.
+      const message = err instanceof Error ? err.message : err && typeof err === 'object' && 'message' in err ? String(err.message) : ''
+      setLoadError(message || 'Could not load friends')
     }
   }
 
@@ -155,14 +159,17 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
 
         <div className="friends-body">
           {error && <p className="profile-message is-error" role="alert">{error}</p>}
+          {loadError && <p className="profile-message is-error" role="alert">{loadError}</p>}
           {notice && <p className="profile-message is-notice" role="status">{notice}</p>}
 
-          {!cloud && (
-            <p className="friends-note">
-              Friends online &amp; invites work across devices in CLOUD ONLINE mode.
-              {inviteRoom ? <> Share room code <strong>{inviteRoom.code}</strong> in P2P mode.</> : <> Share your room code in P2P mode.</>}
-            </p>
-          )}
+          <p className="friends-note">
+            {cloud
+              ? 'Cloud mode syncs friends across devices.'
+              : 'Local mode: friends are saved on this device. Cloud mode syncs across devices.'}
+            {!cloud && (
+              <> {inviteRoom ? <>Share room code <strong>{inviteRoom.code}</strong> in P2P mode.</> : <>Share your room code in P2P mode.</>}</>
+            )}
+          </p>
 
           <section className="friends-section">
             <p className="store-section-title">ADD FRIEND</p>

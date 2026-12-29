@@ -58,6 +58,16 @@ type WagerKind = 'bot' | 'custom' | 'quick'
 type InviteRoom = { code: string; gameMode: GameMode; playerCount: number; bet: number }
 const EMPTY_FRIENDS: FriendSnapshot = { friends: [], incoming: [], outgoing: 0 }
 
+function FriendsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="lobby-friends-icon" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M15.5 20v-1.8a3.7 3.7 0 0 0-3.7-3.7H5.7A3.7 3.7 0 0 0 2 18.2V20" />
+      <circle cx="8.75" cy="7.3" r="3.5" />
+      <path d="M22 20v-1.8a3.7 3.7 0 0 0-2.8-3.58M16.2 4.02a3.5 3.5 0 0 1 0 6.56" />
+    </svg>
+  )
+}
+
 export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPendingJoinConsumed, onStatusChange, friendPresence = {} }: Props) {
   const [screen, setScreen] = useState<Screen>('modes')
   const [customTab, setCustomTab] = useState<CustomTab>('create')
@@ -823,9 +833,9 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
           </div>
           <div className="lobby-account">
             {profile && (
-              <button className="ghost-button lobby-friends-button" onClick={() => setShowFriends(true)} aria-label="Open friends">
-                FRIENDS
-                {pendingFriendCount > 0 && <span className="friends-badge">{pendingFriendCount}</span>}
+              <button className="lobby-friends-button" onClick={() => setShowFriends(true)} aria-label="Friends" title="FRIENDS">
+                <FriendsIcon />
+                {pendingFriendCount > 0 && <span className="friends-badge">{pendingFriendCount > 99 ? '99+' : pendingFriendCount}</span>}
               </button>
             )}
             {profile ? (

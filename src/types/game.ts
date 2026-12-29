@@ -115,6 +115,8 @@ export interface RoomState {
   rematchVotes?: Record<string, boolean>
   // Last 40 messages for late joiners; live transport is Broadcast / P2P relay.
   chat?: ChatMessage[]
+  // Optional per-seat latency (ms) reported via presence/heartbeat.
+  playerPings?: Record<number, number>
 }
 
 // What a viewer is allowed to render. Opponent hands may be redacted.

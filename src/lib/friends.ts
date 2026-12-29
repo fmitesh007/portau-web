@@ -25,6 +25,8 @@ export type FriendSnapshot = {
 
 export type LocalFriend = { id: string; username: string }
 
+export type FriendshipStatus = 'none' | 'outgoing' | 'incoming' | 'friends' | 'self'
+
 export type RoomInvite = {
   type: 'room-invite'
   fromName: string
@@ -38,6 +40,11 @@ const LOCAL_FRIENDS_KEY = 'portau.localFriends'
 
 export const cloudFriendsEnabled = (profile: Profile | null): profile is Profile =>
   Boolean(supabase && profile && !profile.isGuest)
+
+const usableProfileId = (id: string | null | undefined): id is string =>
+  typeof id === 'string' && id.trim().length > 0 && !id.startsWith('guest-')
+
+const escapeLike = (value: string): string => value.replace(/[\\%_]/g, '\\$&')
 
 export function readLocalFriends(): LocalFriend[] {
   try {
@@ -60,15 +67,17 @@ function writeLocalFriends(friends: LocalFriend[]): void {
   localStorage.setItem(LOCAL_FRIENDS_KEY, JSON.stringify(friends))
 }
 
-function addLocalFriend(profile: Profile | null, username: string): void {
+export function addLocalFriend(username: string, selfUsername?: string | null): LocalFriend {
   const name = username.trim()
   if (!name) throw new Error('Enter a username')
-  if (profile && name.toLowerCase() === profile.username.toLowerCase()) throw new Error("That's you, Tenno")
+  if (selfUsername && name.toLowerCase() === selfUsername.toLowerCase()) throw new Error('Cannot add yourself')
   const friends = readLocalFriends()
   if (friends.some((friend) => friend.username.toLowerCase() === name.toLowerCase())) {
-    throw new Error('Already in your local friends list')
+    throw new Error('Already friends')
   }
-  writeLocalFriends([...friends, { id: `local-${name.toLowerCase()}-${Date.now()}`, username: name }])
+  const friend = { id: `local-${name.toLowerCase()}-${Date.now()}`, username: name }
+  writeLocalFriends([...friends, friend])
+  return friend
 }
 
 export function removeLocalFriend(id: string): LocalFriend[] {
@@ -132,41 +141,80 @@ export async function sendFriendRequest(profile: Profile, rawUsername: string): 
   const name = rawUsername.trim()
   if (!name) throw new Error('Enter a username')
   if (!cloudFriendsEnabled(profile) || !supabase) {
-    addLocalFriend(profile, name)
+    addLocalFriend(name, profile?.username)
     return 'local'
   }
-  if (name.toLowerCase() === profile.username.toLowerCase()) throw new Error("That's you, Tenno")
-  const { data: target, error: targetError } = await supabase
+  if (!usableProfileId(profile.id)) throw new Error('Sign in with a Cloud account to add friends')
+  if (name.toLowerCase() === profile.username.toLowerCase()) throw new Error('Cannot add yourself')
+  const { data: targets, error: targetError } = await supabase
     .from('profiles')
     .select('id,username')
-    .eq('username', name)
-    .maybeSingle()
-  if (targetError) throw targetError
-  if (!target) throw new Error('Player not found')
+    .ilike('username', escapeLike(name))
+    .limit(5)
+  if (targetError) throw new Error(`Could not look up username: ${targetError.message}`)
+  const target = ((targets ?? []) as { id: string; username: string }[])
+    .find((item) => item.username.toLowerCase() === name.toLowerCase())
+  if (!target) throw new Error('User not found')
+  return sendFriendRequestById(profile.id, target.id)
+}
+
+async function createOrAcceptFriendship(fromId: string, targetId: string): Promise<'sent' | 'accepted'> {
+  if (!supabase) throw new Error('Cloud mode is not configured')
   const { data: rows, error: rowsError } = await supabase
     .from('friendships')
     .select('id,requester_id,addressee_id,status')
-    .or(`requester_id.eq.${profile.id},addressee_id.eq.${profile.id}`)
-  if (rowsError) throw rowsError
+    .or(`requester_id.eq.${fromId},addressee_id.eq.${fromId}`)
+  if (rowsError) throw new Error(`Could not check friendship: ${rowsError.message}`)
   const existing = ((rows ?? []) as FriendshipRow[]).find((row) =>
-    (row.requester_id === profile.id && row.addressee_id === target.id)
-    || (row.requester_id === target.id && row.addressee_id === profile.id))
+    (row.requester_id === fromId && row.addressee_id === targetId)
+    || (row.requester_id === targetId && row.addressee_id === fromId))
   if (existing) {
     if (existing.status === 'accepted') throw new Error('Already friends')
-    if (existing.requester_id === target.id) {
-      const { error } = await supabase.from('friendships').update({ status: 'accepted' }).eq('id', existing.id)
-      if (error) throw error
+    if (existing.requester_id === targetId) {
+      const { error } = await supabase
+        .from('friendships')
+        .update({ status: 'accepted' })
+        .eq('id', existing.id)
+        .eq('addressee_id', fromId)
+      if (error) throw new Error(`Could not accept friend request: ${error.message}`)
       return 'accepted'
     }
-    throw new Error('Friend request already pending')
+    throw new Error('Request already pending')
   }
   const { error } = await supabase.from('friendships').insert({
-    requester_id: profile.id,
-    addressee_id: target.id,
+    requester_id: fromId,
+    addressee_id: targetId,
     status: 'pending',
   })
-  if (error) throw error
+  if (error) {
+    if (error.code === '23505') throw new Error('Request already pending')
+    throw new Error(`Could not send friend request: ${error.message}`)
+  }
   return 'sent'
+}
+
+export async function sendFriendRequestById(fromProfileId: string, targetProfileId: string): Promise<'sent' | 'accepted'> {
+  if (!supabase) throw new Error('Cloud mode is not configured')
+  if (!usableProfileId(fromProfileId)) throw new Error('Sign in with a Cloud account to add friends')
+  if (!usableProfileId(targetProfileId)) throw new Error('User not found')
+  if (fromProfileId === targetProfileId) throw new Error('Cannot add yourself')
+  return createOrAcceptFriendship(fromProfileId, targetProfileId)
+}
+
+export async function getFriendshipStatus(myId: string, targetId: string): Promise<FriendshipStatus> {
+  if (!supabase || !usableProfileId(myId) || !usableProfileId(targetId)) return 'none'
+  if (myId === targetId) return 'self'
+  const { data, error } = await supabase
+    .from('friendships')
+    .select('id,requester_id,addressee_id,status')
+    .or(`requester_id.eq.${myId},addressee_id.eq.${myId}`)
+  if (error) throw new Error(`Could not check friendship: ${error.message}`)
+  const existing = ((data ?? []) as FriendshipRow[]).find((row) =>
+    (row.requester_id === myId && row.addressee_id === targetId)
+    || (row.requester_id === targetId && row.addressee_id === myId))
+  if (!existing) return 'none'
+  if (existing.status === 'accepted') return 'friends'
+  return existing.requester_id === myId ? 'outgoing' : 'incoming'
 }
 
 export async function respondFriendRequest(profile: Profile, requestId: string, accept: boolean): Promise<void> {

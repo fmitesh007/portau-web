@@ -1,4 +1,8 @@
 -- Run after 002_accounts_matchmaking.sql in the Supabase SQL Editor.
+-- Username lookup needs every signed-in user to read public profiles.
+drop policy if exists "profiles_select_all" on public.profiles;
+create policy "profiles_select_all" on public.profiles for select using (true);
+
 create table if not exists public.friendships (
   id uuid primary key default gen_random_uuid(),
   requester_id uuid not null references public.profiles(id) on delete cascade,

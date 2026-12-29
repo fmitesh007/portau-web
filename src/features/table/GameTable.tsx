@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { RANKS, STARTING_CHIPS, TRADES_PER_TURN, isJoker, playableCards, rankIndex, scoreForSlot, visibleCards } from '../../lib/game/cards'
-import type { ChatMessage, GameAction, GameTransport, PlayerRole, Profile, RoomView, ScoreEvent, Seat, Spectator } from '../../types/game'
+import type { ChatMessage, GameAction, GameTransport, PlayerRole, PlayerView, Profile, RoomView, ScoreEvent, Seat, Spectator } from '../../types/game'
 import { AvatarFrame } from '../../components/ui/AvatarFrame'
 import { Card } from '../../components/ui/Card'
 import { ChatPanel, useRoomChat } from '../../components/ui/ChatPanel'
@@ -14,7 +14,7 @@ import { SettingsModal } from '../../components/modals/SettingsModal'
 import { TableEnvironment } from '../../components/ui/TableEnvironment'
 import { measureRoomPing } from '../../lib/network/supabase'
 import { FriendsModal } from '../../components/modals/FriendsModal'
-import type { FriendStatus } from '../../lib/friends'
+import { addLocalFriend, cloudFriendsEnabled, getFriendshipStatus, readLocalFriends, sendFriendRequestById, type FriendStatus, type FriendshipStatus } from '../../lib/friends'
 
 type Props = {
   state: RoomView
@@ -82,6 +82,24 @@ function RollingChips({ value }: { value: number }) {
   )
 }
 
+type PingTone = 'good' | 'mid' | 'bad' | 'idle'
+type PingDisplay = { text: string; tone: PingTone; label: string }
+
+const pingToneFor = (ms: number): PingTone => (ms < 90 ? 'good' : ms <= 160 ? 'mid' : 'bad')
+
+function latencyPing(ms: number): PingDisplay {
+  const rounded = Math.max(0, Math.round(ms))
+  return { text: `${rounded}ms`, tone: pingToneFor(rounded), label: `${rounded} milliseconds` }
+}
+
+function HudPing({ ping, className = '' }: { ping: PingDisplay; className?: string }) {
+  return (
+    <span className={`hud-ping is-${ping.tone} ${className}`} aria-label={`Latency ${ping.label}`}>
+      <span className="hud-ping-dot" aria-hidden="true" /> {ping.text}
+    </span>
+  )
+}
+
 type PlayerHudProps = {
   points: number
   status: 'WAITING' | 'PLAYING' | 'FINISHED'
@@ -93,39 +111,236 @@ type PlayerHudProps = {
   glyphId?: string
   avatarUrl?: string
   isSelf?: boolean
+  ping: PingDisplay
+  onClick?: () => void
 }
 
-function PlayerHud({ points, status, active, variant, name, position, seat, glyphId, avatarUrl, isSelf = false }: PlayerHudProps) {
+function PlayerHud({ points, status, active, variant, name, position, seat, glyphId, avatarUrl, isSelf = false, ping, onClick }: PlayerHudProps) {
   return (
-    <div className={`player-hud player-hud--${position} flex items-center gap-2 sm:gap-3`}>
+    <div
+      className={`player-hud player-hud--${position} ${onClick ? 'is-clickable' : ''} flex items-center gap-2 sm:gap-3`}
+      onClick={onClick}
+      onKeyDown={onClick ? (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onClick()
+        }
+      } : undefined}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      aria-label={onClick ? `Open actions for ${name || 'opponent'}` : undefined}
+    >
       <AvatarFrame variant={variant} className="player-hud-avatar" active={active} glyphId={glyphId} avatarUrl={avatarUrl} />
       <div className="player-hud-copy">
         <p className="player-hud-name">{isSelf ? `YOU · ${name || 'TENNO'}` : `P${seat + 1} · ${name || 'AWAITING RIVAL'}`}</p>
         <p className="player-hud-points">{points} POINTS</p>
         <p className={`player-hud-status ${active ? 'is-live' : ''}`}>
-          <span>{status}</span>
-          <span className="player-hud-seat">P{seat + 1}</span>
+          <span className="player-hud-state">{status} P{seat + 1}</span>
+          <span className="player-hud-sep" aria-hidden="true">·</span>
+          <HudPing ping={ping} />
         </p>
       </div>
     </div>
   )
 }
 
-function SquadHand({ state, seat, active, position = 'top' }: { state: RoomView; seat: Seat; active: boolean; position?: 'top' | 'bottom' }) {
+function SquadHand({ state, seat, active, position = 'top', ping, onSelect }: {
+  state: RoomView
+  seat: Seat
+  active: boolean
+  position?: 'top' | 'bottom'
+  ping?: PingDisplay
+  onSelect?: () => void
+}) {
   const player = state.players[seat]
+  const label = (
+    <>
+      <AvatarFrame variant={active ? 'cyan' : 'silver'} className="squad-hand-avatar" active={active} glyphId={player?.glyphId} avatarUrl={player?.avatarUrl} />
+      <span className="squad-seat-pill">P{seat + 1}</span>
+      <span className="squad-hand-name">{player?.name || 'WAITING'}</span>
+      <span className="squad-hand-points">{state.scores[seat] ?? 0} PTS</span>
+      {active && <span className="squad-hand-turn">{player?.isBot ? 'THINKING...' : 'TURN'}</span>}
+      {ping && <HudPing ping={ping} className="squad-hand-ping" />}
+    </>
+  )
   return (
     <div className={`squad-hand ${active ? 'is-active' : ''} ${position === 'bottom' ? 'is-bottom' : ''}`}>
-      <div className="squad-hand-label">
-        <AvatarFrame variant={active ? 'cyan' : 'silver'} className="squad-hand-avatar" active={active} glyphId={player?.glyphId} avatarUrl={player?.avatarUrl} />
-        <span className="squad-seat-pill">P{seat + 1}</span>
-        <span className="squad-hand-name">{player?.name || 'WAITING'}</span>
-        <span className="squad-hand-points">{state.scores[seat] ?? 0} PTS</span>
-        {active && <span className="squad-hand-turn">{player?.isBot ? 'THINKING...' : 'TURN'}</span>}
-      </div>
+      {onSelect ? (
+        <button type="button" className="squad-hand-label is-clickable" onClick={onSelect} aria-label={`Open actions for ${player?.name || `P${seat + 1}`}`}>
+          {label}
+        </button>
+      ) : (
+        <div className="squad-hand-label">{label}</div>
+      )}
       <div className="flex items-center justify-center gap-0.5">
         {(player?.hand ?? []).map((card) => <Card key={card.id} card={card} small />)}
       </div>
     </div>
+  )
+}
+
+type PlayerActionPopoverProps = {
+  player: PlayerView
+  seat: Seat
+  points: number
+  status: string
+  ping: PingDisplay
+  myProfile: Profile | null
+  cloudMode: boolean
+  onClose: () => void
+}
+
+function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cloudMode, onClose }: PlayerActionPopoverProps) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const cloudProfile = myProfile && cloudFriendsEnabled(myProfile) ? myProfile : null
+  const targetId = player.profileId
+  const cloudAdd = Boolean(cloudMode && cloudProfile && !player.isBot && targetId && !targetId.startsWith('guest-'))
+  const myId = cloudProfile?.id ?? ''
+  const [friendStatus, setFriendStatus] = useState<FriendshipStatus | 'loading'>(cloudAdd ? 'loading' : 'none')
+  const [localAdded, setLocalAdded] = useState(() =>
+    readLocalFriends().some((friend) => friend.username.toLowerCase() === player.name.toLowerCase()),
+  )
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    if (!cloudAdd || !targetId) {
+      setFriendStatus('none')
+      return
+    }
+    let cancelled = false
+    setFriendStatus('loading')
+    void getFriendshipStatus(myId, targetId)
+      .then((next) => { if (!cancelled) setFriendStatus(next) })
+      .catch((err) => {
+        if (cancelled) return
+        setFriendStatus('none')
+        setError(err instanceof Error ? err.message : 'Could not check friendship')
+      })
+    return () => { cancelled = true }
+  }, [cloudAdd, myId, targetId])
+
+  useEffect(() => {
+    const onDown = (event: PointerEvent) => {
+      if (!panelRef.current?.contains(event.target as Node)) onClose()
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+
+  const addCloud = async () => {
+    if (!cloudProfile || !targetId) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await sendFriendRequestById(cloudProfile.id, targetId)
+      setFriendStatus(result === 'sent' ? 'outgoing' : 'friends')
+      setNotice(result === 'accepted' ? 'Friend request accepted — you are now friends' : 'Friend request sent')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add friend')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const addLocal = () => {
+    setError('')
+    setNotice('')
+    try {
+      addLocalFriend(player.name, myProfile?.username)
+      setLocalAdded(true)
+      setNotice('Added to your local friends list')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add friend')
+    }
+  }
+
+  const copyName = async () => {
+    setError('')
+    try {
+      await navigator.clipboard.writeText(player.name)
+      setCopied(true)
+    } catch {
+      setError('Could not copy username')
+    }
+  }
+
+  const cloudLabel = friendStatus === 'loading' ? 'CHECKING...'
+    : friendStatus === 'friends' ? 'FRIENDS'
+      : friendStatus === 'outgoing' ? 'REQUEST SENT'
+        : friendStatus === 'incoming' ? 'REQUEST PENDING'
+          : friendStatus === 'self' ? 'THIS IS YOU'
+            : 'ADD FRIEND'
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="player-popover-layer"
+    >
+      <motion.div
+        ref={panelRef}
+        initial={{ opacity: 0, scale: 0.92, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.92, y: 12 }}
+        transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+        className="player-popover"
+        role="dialog"
+        aria-modal="false"
+        aria-label={`Player actions for ${player.name || `P${seat + 1}`}`}
+      >
+        <header className="player-popover-head">
+          <AvatarFrame variant="cyan" className="player-popover-avatar" active={status === 'PLAYING'} glyphId={player.glyphId} avatarUrl={player.avatarUrl} />
+          <div className="player-popover-identity">
+            <p className="player-popover-kicker">TENNO DOSSIER</p>
+            <p className="player-popover-name">{player.name || 'AWAITING TENNO'}</p>
+            <p className="player-popover-tags">
+              <span className="squad-seat-pill">P{seat + 1}</span>
+              <span>{status}</span>
+              {player.isBot && <span className="player-popover-bot">BOT</span>}
+            </p>
+          </div>
+          <button type="button" className="drawer-close player-popover-close" onClick={onClose} aria-label="Close player actions">✕</button>
+        </header>
+
+        <div className="player-popover-stats">
+          <div><span>POINTS</span><strong>{points}</strong></div>
+          <div><span>PING</span><strong><HudPing ping={ping} /></strong></div>
+          {typeof player.chips === 'number' && <div><span>CHIPS</span><strong>◇ {player.chips.toLocaleString()}</strong></div>}
+        </div>
+
+        {error && <p className="player-popover-message is-error" role="alert">{error}</p>}
+        {notice && <p className="player-popover-message is-notice" role="status">{notice}</p>}
+
+        <div className="player-popover-actions">
+          {cloudAdd && (
+            <button type="button" className="action-button w-full" disabled={busy || friendStatus !== 'none'} onClick={() => void addCloud()}>
+              {cloudLabel}
+            </button>
+          )}
+          {!cloudMode && !player.isBot && player.name && (
+            <button type="button" className="action-button w-full" disabled={busy || localAdded} onClick={addLocal}>
+              {localAdded ? 'FRIENDS' : 'ADD LOCAL FRIEND'}
+            </button>
+          )}
+          {cloudMode && !cloudAdd && !player.isBot && (
+            <p className="player-popover-note">{cloudProfile ? 'This Tenno has no Cloud profile.' : 'Sign in with a Cloud account to add friends.'}</p>
+          )}
+          <button type="button" className="ghost-button w-full" disabled={!player.name} onClick={() => void copyName()}>
+            {copied ? 'COPIED' : 'COPY USERNAME'}
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
   )
 }
 
@@ -175,6 +390,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [discardInvalid, setDiscardInvalid] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState(false)
+  const [selectedSeat, setSelectedSeat] = useState<Seat | null>(null)
   const [seenChat, setSeenChat] = useState(() => initialChat?.length ?? 0)
   const [now, setNow] = useState(() => Date.now())
 
@@ -268,17 +484,25 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [pingMode, chatTransport, state.code])
 
-  const pingLabel = useMemo(() => {
-    if (pingMode === 'local') return '● LOCAL'
-    if (disconnected) return '● OFFLINE'
-    if (pingMode === 'p2p') return pingMs === null ? '● P2P · --ms' : `● ${pingMs}ms`
-    return pingMs === null ? '● CLOUD · --ms' : `● CLOUD · ${pingMs}ms`
-  }, [pingMode, disconnected, pingMs])
-  const pingClass = pingMode === 'local'
-    ? 'is-good'
-    : disconnected || pingMs === null
-      ? 'is-bad'
-      : pingMs < 90 ? 'is-good' : pingMs <= 160 ? 'is-mid' : 'is-bad'
+  const cloudMode = Boolean(isOnline && !chatTransport)
+  const selfPing: PingDisplay = pingMode === 'local'
+    ? { text: 'LOCAL', tone: 'good', label: 'local mode' }
+    : disconnected
+      ? { text: 'OFFLINE', tone: 'bad', label: 'disconnected' }
+      : pingMs === null
+        ? { text: '--ms', tone: 'idle', label: 'no response yet' }
+        : latencyPing(pingMs)
+  const pingForSeat = (targetSeat: Seat): PingDisplay => {
+    if (pingMode === 'local') return { text: 'LOCAL', tone: 'good', label: 'local mode' }
+    if (!isSpectator && targetSeat === seat) return selfPing
+    const reported = state.playerPings?.[targetSeat]
+    if (typeof reported === 'number' && Number.isFinite(reported)) return latencyPing(reported)
+    return disconnected ? selfPing : { text: '--ms', tone: 'idle', label: 'not reported yet' }
+  }
+
+  useEffect(() => {
+    if (state.status === 'finished') setSelectedSeat(null)
+  }, [state.status])
 
   useEffect(() => () => {
     window.clearTimeout(invalidTimer.current)
@@ -335,6 +559,13 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const canTradeCard = (cardId: string) => canTrade && !fresh.includes(cardId)
   const dragCard = drag ? hand.find((card) => card.id === drag.cardId) : null
   const discardHighlighted = discardOver && canTrade
+  const activeSelectedSeat = selectedSeat !== null && state.players[selectedSeat] ? selectedSeat : null
+  const selectedPlayer = activeSelectedSeat !== null ? state.players[activeSelectedSeat] : null
+  const selectedStatus = activeSelectedSeat === null
+    ? ''
+    : state.status === 'finished'
+      ? 'FINISHED'
+      : state.status === 'playing' && state.turn === activeSelectedSeat ? 'PLAYING' : 'WAITING'
 
   const openSlots = RANKS.map((_, index) => index).filter((slot) => !state.board[slot])
   const bestOpenSlot = openSlots.reduce<number | null>((best, slot) => {
@@ -484,6 +715,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           isSelf
           glyphId={state.players[seat]?.glyphId ?? profile?.glyphId}
           avatarUrl={state.players[seat]?.avatarUrl ?? profile?.avatarUrl}
+          ping={selfPing}
         />
       )}
       {count === 2 && !isSpectator && (
@@ -497,6 +729,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           seat={opponent}
           glyphId={state.players[opponent]?.glyphId}
           avatarUrl={state.players[opponent]?.avatarUrl}
+          ping={pingForSeat(opponent)}
+          onClick={() => setSelectedSeat(opponent)}
         />
       )}
 
@@ -521,7 +755,6 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
                 ⏱ {secondsLeft}s
               </p>
             )}
-            <p className={`ping-hud ${pingClass}`} aria-label="Connection latency">{pingLabel}</p>
           </div>
 
           <div className="table-top-controls flex min-w-0 items-center justify-end gap-2">
@@ -591,7 +824,15 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           <div className="spectator-hands spectator-hands--top">
             <div className="squad-hands">
               {topHandSeats.map((handSeat) => (
-                <SquadHand key={handSeat} state={state} seat={handSeat} position="top" active={state.status === 'playing' && state.turn === handSeat} />
+                <SquadHand
+                  key={handSeat}
+                  state={state}
+                  seat={handSeat}
+                  position="top"
+                  active={state.status === 'playing' && state.turn === handSeat}
+                  ping={pingForSeat(handSeat)}
+                  onSelect={state.players[handSeat]?.name ? () => setSelectedSeat(handSeat) : undefined}
+                />
               ))}
             </div>
           </div>
@@ -612,7 +853,14 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             ) : (
               <div className="squad-hands">
                 {handSeats.map((handSeat) => (
-                  <SquadHand key={handSeat} state={state} seat={handSeat} active={state.status === 'playing' && state.turn === handSeat} />
+                  <SquadHand
+                    key={handSeat}
+                    state={state}
+                    seat={handSeat}
+                    active={state.status === 'playing' && state.turn === handSeat}
+                    ping={pingForSeat(handSeat)}
+                    onSelect={state.players[handSeat]?.name ? () => setSelectedSeat(handSeat) : undefined}
+                  />
                 ))}
               </div>
             )}
@@ -695,7 +943,15 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           <div className="spectator-hands spectator-hands--bottom">
             <div className="squad-hands">
               {bottomHandSeats.map((handSeat) => (
-                <SquadHand key={handSeat} state={state} seat={handSeat} position="bottom" active={state.status === 'playing' && state.turn === handSeat} />
+                <SquadHand
+                  key={handSeat}
+                  state={state}
+                  seat={handSeat}
+                  position="bottom"
+                  active={state.status === 'playing' && state.turn === handSeat}
+                  ping={pingForSeat(handSeat)}
+                  onSelect={state.players[handSeat]?.name ? () => setSelectedSeat(handSeat) : undefined}
+                />
               ))}
             </div>
           </div>
@@ -704,6 +960,22 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
       </div>
 
       {isSpectator && <p className="spectator-note" role="note">SPECTATOR VIEW · READ ONLY</p>}
+
+      <AnimatePresence>
+        {activeSelectedSeat !== null && selectedPlayer && (
+          <PlayerActionPopover
+            key={activeSelectedSeat}
+            player={selectedPlayer}
+            seat={activeSelectedSeat}
+            points={state.scores[activeSelectedSeat] ?? 0}
+            status={selectedStatus}
+            ping={pingForSeat(activeSelectedSeat)}
+            myProfile={profile ?? null}
+            cloudMode={cloudMode}
+            onClose={() => setSelectedSeat(null)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Bottom-right discard / trade cluster */}
       {!isSpectator && (
