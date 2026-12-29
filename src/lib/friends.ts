@@ -21,6 +21,8 @@ export type FriendSnapshot = {
   friends: Friend[]
   incoming: IncomingRequest[]
   outgoing: number
+  // Profile ids of pending outgoing requests, when known.
+  outgoingIds?: string[]
 }
 
 export type LocalFriend = { id: string; username: string }
@@ -119,6 +121,7 @@ export async function fetchFriends(profile: Profile): Promise<FriendSnapshot> {
       friends: readLocalFriends().map((friend) => ({ id: friend.id, profileId: friend.id, username: friend.username })),
       incoming: [],
       outgoing: 0,
+      outgoingIds: [],
     }
   }
   const { data, error } = await supabase
@@ -139,6 +142,7 @@ export async function fetchFriends(profile: Profile): Promise<FriendSnapshot> {
   }
   const friends: Friend[] = []
   const incoming: IncomingRequest[] = []
+  const outgoingIds: string[] = []
   let outgoing = 0
   for (const row of rows) {
     const otherId = row.requester_id === profile.id ? row.addressee_id : row.requester_id
@@ -149,11 +153,27 @@ export async function fetchFriends(profile: Profile): Promise<FriendSnapshot> {
       incoming.push({ id: row.id, profileId: otherId, username, createdAt: row.created_at })
     } else {
       outgoing += 1
+      outgoingIds.push(otherId)
     }
   }
   friends.sort((a, b) => a.username.localeCompare(b.username))
   incoming.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  return { friends, incoming, outgoing }
+  return { friends, incoming, outgoing, outgoingIds }
+}
+
+// Realtime friendship changes for the signed-in Cloud profile: incoming requests plus
+// outgoing request updates when the other side accepts (or declines).
+export function subscribeFriendshipChanges(profile: Profile, onChange: () => void): () => void {
+  if (!cloudFriendsEnabled(profile) || !supabase) return () => {}
+  const refresh = () => onChange()
+  const channel = supabase
+    .channel(`portau-friendships-${profile.id}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships', filter: `addressee_id=eq.${profile.id}` }, refresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships', filter: `requester_id=eq.${profile.id}` }, refresh)
+    .subscribe()
+  return () => {
+    void supabase?.removeChannel(channel)
+  }
 }
 
 export async function sendFriendRequest(profile: Profile, rawUsername: string): Promise<'sent' | 'accepted' | 'local'> {

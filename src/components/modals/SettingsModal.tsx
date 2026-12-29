@@ -12,6 +12,8 @@ type Props = {
   onDragOnlyChange: (value: boolean) => void
   turnTimer: boolean
   onTurnTimerChange: (value: boolean) => void
+  sfxEnabled: boolean
+  onSfxEnabledChange: (value: boolean) => void
   onOpenProfile?: () => void
   onClose: () => void
   onLeave: () => void
@@ -53,7 +55,7 @@ const TABS: [Tab, string][] = [
   ['session', 'SESSION'],
 ]
 
-export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turnTimer, onTurnTimerChange, onOpenProfile, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
+export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turnTimer, onTurnTimerChange, sfxEnabled, onSfxEnabledChange, onOpenProfile, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
   const [tab, setTab] = useState<Tab>('how')
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
 
@@ -130,6 +132,17 @@ export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turn
                   <span className="settings-toggle-state">{dragOnly ? 'ON' : 'OFF'}</span>
                 </button>
                 <p className="settings-hint">OFF: click a card to auto-play, or drag it. ON: cards can only be played by dragging.</p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sfxEnabled}
+                  className={`settings-toggle ${sfxEnabled ? 'is-on' : ''}`}
+                  onClick={() => onSfxEnabledChange(!sfxEnabled)}
+                >
+                  <span className="settings-key">SOUND EFFECTS</span>
+                  <span className="settings-toggle-state">{sfxEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+                <p className="settings-hint">Play sci-fi UI sounds for turns, cards, trades, chat, and invites.</p>
               </section>
             )}
 

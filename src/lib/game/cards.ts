@@ -121,6 +121,8 @@ export function createRoom(
     turnStartedAt: Date.now(),
     turnLimitSec: limit,
     status: players.every((player) => player.name) ? 'playing' : 'waiting',
+    ready: Array.from({ length: count }, () => false),
+    startedByHost: false,
     winner: null,
     revision: 1,
     scoreEvent: null,
@@ -211,6 +213,7 @@ function clone(state: RoomState): RoomState {
     scores: [...state.scores],
     draws: Array.from({ length: count }, (_, seat) => state.draws?.[seat] ?? TRADES_PER_TURN),
     drawnThisTurn: Array.from({ length: count }, (_, seat) => [...(state.drawnThisTurn?.[seat] ?? [])]),
+    ready: state.ready ? [...state.ready] : undefined,
     rematchVotes: { ...(state.rematchVotes ?? {}) },
     chat: state.chat ? [...state.chat] : undefined,
   }
@@ -294,6 +297,65 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     return next
   }
 
+  if (action.type === 'setReady') {
+    if (state.status !== 'waiting') return state
+    const seat = action.seat
+    const player = state.players[seat]
+    // Host seat 0 does not ready up; bots and empty seats cannot toggle readiness.
+    if (seat === 0 || !player || !player.name || player.isBot) return state
+    const next = clone(state)
+    next.ready = Array.from({ length: next.players.length }, (_, index) => next.ready?.[index] ?? false)
+    next.ready[seat] = Boolean(action.ready)
+    next.revision++
+    return next
+  }
+
+  if (action.type === 'startMatch') {
+    if (state.status !== 'waiting' || action.seat !== 0 || !state.players[0]?.name) return state
+    const next = clone(state)
+    next.ready = Array.from({ length: next.players.length }, (_, index) => next.ready?.[index] ?? false)
+    if (action.fillWithBots) {
+      next.players.forEach((player, seat) => {
+        if (player.name) return
+        Object.assign(player, {
+          name: 'CEPHALON HONRA',
+          isBot: true,
+          profileId: undefined,
+          glyphId: undefined,
+          avatarUrl: undefined,
+        })
+        next.ready![seat] = true
+      })
+    }
+    const namedSeats = next.players
+      .map((player, seat) => (player.name ? seat : -1))
+      .filter((seat): seat is Seat => seat >= 0)
+    if (namedSeats.length < 2) return state
+    for (const seat of namedSeats) {
+      if (seat === 0 || next.players[seat].isBot) continue
+      if (!next.ready[seat]) return state
+    }
+    const startedPlayers = namedSeats.map((seat) => next.players[seat])
+    return {
+      ...next,
+      playerCount: startedPlayers.length as PlayerCount,
+      players: startedPlayers,
+      scores: namedSeats.map((seat) => next.scores[seat] ?? 0),
+      draws: namedSeats.map((seat) => next.draws?.[seat] ?? TRADES_PER_TURN),
+      drawnThisTurn: namedSeats.map((seat) => [...(next.drawnThisTurn?.[seat] ?? [])]),
+      turn: 0,
+      turnStartedAt: Date.now(),
+      status: 'playing',
+      ready: [],
+      startedByHost: true,
+      winner: null,
+      winningSeats: undefined,
+      scoreEvent: null,
+      rematchVotes: {},
+      revision: next.revision + 1,
+    }
+  }
+
   if (action.type === 'join' || action.type === 'joinP2P') {
     const seat = action.seat
     if (!state.players[seat] || state.players[seat].name) return state
@@ -312,10 +374,9 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
       chips,
       isBot: 'isBot' in action ? Boolean(action.isBot) : false,
     })
-    if (next.players.every((player) => player.name) && next.status !== 'playing') {
-      next.status = 'playing'
-      next.turnStartedAt = Date.now()
-    }
+    next.ready = Array.from({ length: next.players.length }, (_, index) => next.ready?.[index] ?? false)
+    next.ready[seat] = false
+    // Multiplayer custom rooms wait for the host's startMatch action; joining never auto-starts.
     next.revision++
     return next
   }

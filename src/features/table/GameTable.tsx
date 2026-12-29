@@ -14,7 +14,21 @@ import { SettingsModal } from '../../components/modals/SettingsModal'
 import { TableEnvironment } from '../../components/ui/TableEnvironment'
 import { measureRoomPing } from '../../lib/network/supabase'
 import { FriendsModal } from '../../components/modals/FriendsModal'
-import { addLocalFriend, cloudFriendsEnabled, getFriendshipStatus, readLocalFriends, sendFriendRequestById, type FriendStatus, type FriendshipStatus } from '../../lib/friends'
+import {
+  addLocalFriend,
+  cloudFriendsEnabled,
+  fetchFriends,
+  getFriendshipStatus,
+  readLocalFriends,
+  respondFriendRequest,
+  sendFriendRequestById,
+  subscribeFriendshipChanges,
+  type FriendSnapshot,
+  type FriendStatus,
+  type FriendshipStatus,
+  type IncomingRequest,
+} from '../../lib/friends'
+import { isSfxEnabled, setSfxEnabled, sfx } from '../../lib/sfx'
 
 type Props = {
   state: RoomView
@@ -42,6 +56,8 @@ type ChipGain = { amount: number; token: number }
 type AdState = { claims: number; cooldownUntil: number }
 type DragState = { cardId: string; x: number; y: number }
 type PointerStart = { cardId: string; startX: number; startY: number; moved: boolean }
+
+const EMPTY_FRIENDS: FriendSnapshot = { friends: [], incoming: [], outgoing: 0, outgoingIds: [] }
 
 const fanAngle = (index: number, total: number) =>
   total <= 1 ? 0 : (index - (total - 1) / 2) * (8 / (total - 1))
@@ -191,10 +207,16 @@ type PlayerActionPopoverProps = {
   ping: PingDisplay | null
   myProfile: Profile | null
   cloudMode: boolean
+  incomingRequest: IncomingRequest | null
+  friendBusy: boolean
+  friendError: string
+  friendVersion: number
+  onRespondFriend: (requestId: string, accept: boolean) => void
+  onFriendsChanged: () => void
   onClose: () => void
 }
 
-function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cloudMode, onClose }: PlayerActionPopoverProps) {
+function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cloudMode, incomingRequest, friendBusy, friendError, friendVersion, onRespondFriend, onFriendsChanged, onClose }: PlayerActionPopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const cloudProfile = myProfile && cloudFriendsEnabled(myProfile) ? myProfile : null
   const targetId = player.profileId
@@ -224,7 +246,7 @@ function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cl
         setError(err instanceof Error ? err.message : 'Could not check friendship')
       })
     return () => { cancelled = true }
-  }, [cloudAdd, myId, targetId])
+  }, [cloudAdd, myId, targetId, friendVersion])
 
   useEffect(() => {
     const onDown = (event: PointerEvent) => {
@@ -248,6 +270,7 @@ function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cl
       const result = await sendFriendRequestById(cloudProfile.id, targetId)
       setFriendStatus(result === 'sent' ? 'outgoing' : 'friends')
       setNotice(result === 'accepted' ? 'Friend request accepted — you are now friends' : 'Friend request sent')
+      onFriendsChanged()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add friend')
     } finally {
@@ -280,9 +303,11 @@ function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cl
   const cloudLabel = friendStatus === 'loading' ? 'CHECKING...'
     : friendStatus === 'friends' ? 'FRIENDS'
       : friendStatus === 'outgoing' ? 'REQUEST SENT'
-        : friendStatus === 'incoming' ? 'REQUEST PENDING'
+        : friendStatus === 'incoming' ? 'ACCEPT REQUEST'
           : friendStatus === 'self' ? 'THIS IS YOU'
             : 'ADD FRIEND'
+  const incomingPending = friendStatus === 'incoming'
+  const canAddCloud = friendStatus === 'none'
 
   return (
     <motion.div
@@ -322,13 +347,31 @@ function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cl
           {typeof player.chips === 'number' && <div><span>CHIPS</span><strong>◇ {player.chips.toLocaleString()}</strong></div>}
         </div>
 
-        {error && <p className="player-popover-message is-error" role="alert">{error}</p>}
+        {(error || friendError) && <p className="player-popover-message is-error" role="alert">{error || friendError}</p>}
         {notice && <p className="player-popover-message is-notice" role="status">{notice}</p>}
 
         <div className="player-popover-actions">
           {cloudAdd && (
-            <button type="button" className="action-button w-full" disabled={busy || friendStatus !== 'none'} onClick={() => void addCloud()}>
-              {cloudLabel}
+            <button
+              type="button"
+              className="action-button w-full"
+              disabled={busy || friendBusy || friendStatus === 'loading' || !(canAddCloud || (incomingPending && Boolean(incomingRequest)))}
+              onClick={() => {
+                if (incomingPending && incomingRequest) onRespondFriend(incomingRequest.id, true)
+                else if (canAddCloud) void addCloud()
+              }}
+            >
+              {friendBusy && (incomingPending || friendStatus === 'loading') ? 'WORKING...' : cloudLabel}
+            </button>
+          )}
+          {cloudAdd && incomingPending && incomingRequest && (
+            <button
+              type="button"
+              className="ghost-button w-full"
+              disabled={busy || friendBusy}
+              onClick={() => onRespondFriend(incomingRequest.id, false)}
+            >
+              DECLINE
             </button>
           )}
           {!cloudMode && !player.isBot && player.name && (
@@ -348,18 +391,110 @@ function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cl
   )
 }
 
-function RosterList({ state }: { state: RoomView }) {
+type RosterListProps = {
+  state: RoomView
+  profile: Profile | null
+  cloudMode: boolean
+  friendSnapshot: FriendSnapshot
+  friendBusyKey: string | null
+  friendError: string
+  onRespondFriend: (requestId: string, accept: boolean) => void
+  onAddFriend: (targetProfileId: string) => void
+}
+
+function RosterList({ state, profile, cloudMode, friendSnapshot, friendBusyKey, friendError, onRespondFriend, onAddFriend }: RosterListProps) {
   const spectators: Spectator[] = state.spectators ?? []
+  const cloudProfile = profile && cloudMode && cloudFriendsEnabled(profile) ? profile : null
+  const incoming = cloudProfile ? friendSnapshot.incoming : []
   return (
     <div className="roster-list">
+      {friendError && <p className="roster-friend-error" role="alert">{friendError}</p>}
+      {incoming.length > 0 && (
+        <>
+          <p className="roster-head">FRIEND REQUESTS ({incoming.length})</p>
+          {incoming.map((request) => {
+            const busy = friendBusyKey === `req:${request.id}`
+            return (
+              <div key={request.id} className="roster-row is-request">
+                <span className="roster-name">FRIEND REQUEST: {request.username}</span>
+                <div className="roster-friend-actions">
+                  <button
+                    type="button"
+                    className="roster-friend-btn is-accept"
+                    disabled={busy}
+                    onClick={() => onRespondFriend(request.id, true)}
+                  >
+                    {busy ? '...' : 'ACCEPT'}
+                  </button>
+                  <button
+                    type="button"
+                    className="roster-friend-btn is-decline"
+                    disabled={busy}
+                    onClick={() => onRespondFriend(request.id, false)}
+                  >
+                    DECLINE
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </>
+      )}
       <p className="roster-head">PLAYERS ({state.players.length})</p>
-      {state.players.map((player, index) => (
-        <div key={index} className={`roster-row ${state.status === 'playing' && state.turn === index ? 'is-active' : ''}`}>
-          <AvatarFrame variant={index === 0 ? 'cyan' : 'silver'} className="h-6 w-6" glyphId={player.glyphId} avatarUrl={player.avatarUrl} />
-          <span className="roster-name">{player.name || 'WAITING...'}</span>
-          <span className="roster-pts">{state.scores[index] ?? 0} PTS</span>
-        </div>
-      ))}
+      {state.players.map((player, index) => {
+        const canFriend = Boolean(
+          cloudProfile
+          && player.name
+          && !player.isBot
+          && player.profileId
+          && !player.profileId.startsWith('guest-')
+          && player.profileId !== cloudProfile.id,
+        )
+        const incomingRequest = canFriend ? incoming.find((request) => request.profileId === player.profileId) : undefined
+        const isFriend = canFriend && friendSnapshot.friends.some((friend) => friend.profileId === player.profileId)
+        const isOutgoing = canFriend && Boolean(player.profileId && friendSnapshot.outgoingIds?.includes(player.profileId))
+        const busy = Boolean(incomingRequest && friendBusyKey === `req:${incomingRequest.id}`)
+        const addBusy = friendBusyKey === `add:${player.profileId}`
+        return (
+          <div key={index} className={`roster-row ${state.status === 'playing' && state.turn === index ? 'is-active' : ''}`}>
+            <AvatarFrame variant={index === 0 ? 'cyan' : 'silver'} className="h-6 w-6" glyphId={player.glyphId} avatarUrl={player.avatarUrl} />
+            <span className="roster-name">{player.name || 'WAITING...'}</span>
+            <span className="roster-pts">{state.scores[index] ?? 0} PTS</span>
+            {incomingRequest && (
+              <div className="roster-friend-actions">
+                <button
+                  type="button"
+                  className="roster-friend-btn is-accept"
+                  disabled={busy}
+                  onClick={() => onRespondFriend(incomingRequest.id, true)}
+                >
+                  {busy ? '...' : 'ACCEPT'}
+                </button>
+                <button
+                  type="button"
+                  className="roster-friend-btn is-decline"
+                  disabled={busy}
+                  onClick={() => onRespondFriend(incomingRequest.id, false)}
+                >
+                  DECLINE
+                </button>
+              </div>
+            )}
+            {isFriend && <span className="roster-friend-tag is-friends">FRIENDS</span>}
+            {isOutgoing && <span className="roster-friend-tag">REQUEST SENT</span>}
+            {canFriend && !incomingRequest && !isFriend && !isOutgoing && (
+              <button
+                type="button"
+                className="roster-friend-btn"
+                disabled={addBusy}
+                onClick={() => onAddFriend(player.profileId!)}
+              >
+                {addBusy ? '...' : 'ADD FRIEND'}
+              </button>
+            )}
+          </div>
+        )
+      })}
       <p className="roster-head">SPECTATORS ({spectators.length})</p>
       {spectators.length === 0 && <p className="roster-empty">NO SPECTATORS</p>}
       {spectators.map((item) => (
@@ -391,6 +526,11 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [discardBurst, setDiscardBurst] = useState<number | null>(null)
   const [dragOnly, setDragOnly] = useState(() => localStorage.getItem('portau.dragOnly') === 'true')
   const [turnTimer, setTurnTimer] = useState(() => localStorage.getItem('portau.turnTimer') !== 'false')
+  const [soundOn, setSoundOn] = useState(() => isSfxEnabled())
+  const [friendSnapshot, setFriendSnapshot] = useState<FriendSnapshot>(EMPTY_FRIENDS)
+  const [friendBusyKey, setFriendBusyKey] = useState<string | null>(null)
+  const [friendError, setFriendError] = useState('')
+  const [friendVersion, setFriendVersion] = useState(0)
   const [discardInvalid, setDiscardInvalid] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState(false)
@@ -406,6 +546,163 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   useEffect(() => { localStorage.removeItem('portau.quickDraw') }, [])
   useEffect(() => { if (chatOpen) setSeenChat(chatMessages.length) }, [chatOpen, chatMessages.length])
 
+  // Cloud friendship snapshot + Realtime updates for banners, roster, and player popovers.
+  const seenFriendRequestsRef = useRef<Set<string> | null>(null)
+  useEffect(() => {
+    seenFriendRequestsRef.current = null
+    if (!profile || !cloudFriendsEnabled(profile)) {
+      setFriendSnapshot(EMPTY_FRIENDS)
+      return
+    }
+    let cancelled = false
+    let firstLoad = true
+    const load = () => {
+      void fetchFriends(profile)
+        .then((snapshot) => {
+          if (cancelled) return
+          if (firstLoad) {
+            firstLoad = false
+            seenFriendRequestsRef.current = new Set(snapshot.incoming.map((request) => request.id))
+          } else {
+            const seen = seenFriendRequestsRef.current ?? new Set<string>()
+            let added = false
+            for (const request of snapshot.incoming) {
+              if (seen.has(request.id)) continue
+              seen.add(request.id)
+              added = true
+            }
+            seenFriendRequestsRef.current = seen
+            if (added) sfx.friendNotify()
+          }
+          setFriendSnapshot(snapshot)
+          setFriendVersion((version) => version + 1)
+        })
+        .catch(() => {})
+    }
+    load()
+    const stop = subscribeFriendshipChanges(profile, load)
+    const poll = window.setInterval(load, 15000)
+    return () => {
+      cancelled = true
+      stop()
+      window.clearInterval(poll)
+    }
+  }, [profile?.id, profile?.username, profile?.isGuest])
+
+  // Sound effect triggers derived from previous authoritative state.
+  const prevGameRef = useRef<{
+    status: RoomView['status']
+    turn: Seat
+    revision: number
+    board: RoomView['board']
+    scores: number[]
+    draws: number[]
+    hands: string[][]
+  } | null>(null)
+  useEffect(() => {
+    const current = {
+      status: state.status,
+      turn: state.turn,
+      revision: state.revision,
+      board: [...state.board],
+      scores: [...state.scores],
+      draws: [...(state.draws ?? [])],
+      hands: state.players.map((player) => player.hand.map((card) => card.id)),
+    }
+    const prev = prevGameRef.current
+    prevGameRef.current = current
+    if (!prev) {
+      if (state.status === 'playing') sfx.turnChange(!isSpectator && state.turn === seat)
+      return
+    }
+    if (current.revision === prev.revision) return
+    if (state.status === 'finished' && prev.status !== 'finished' && !isSpectator) {
+      if (state.winner === seat) sfx.win()
+      else if (state.winner !== null) sfx.lose()
+    }
+    const enteredPlaying = state.status === 'playing' && prev.status !== 'playing'
+    const turnChanged = state.status === 'playing' && prev.status === 'playing' && current.turn !== prev.turn
+    if (enteredPlaying || turnChanged) sfx.turnChange(!isSpectator && current.turn === seat)
+    let boardChanged = false
+    let jokerStolen = false
+    for (let index = 0; index < current.board.length; index++) {
+      const before = prev.board[index]
+      const after = current.board[index]
+      if ((before?.id ?? null) === (after?.id ?? null)) continue
+      boardChanged = true
+      if (before && after !== before && isJoker(before) && !(after && isJoker(after))) jokerStolen = true
+    }
+    if (boardChanged && !enteredPlaying) {
+      if (jokerStolen) sfx.stealJoker()
+      else sfx.cardPlay()
+    } else if (!boardChanged && state.status === 'playing' && prev.status === 'playing') {
+      const scoreSpent = current.scores.some((score, index) => score < (prev.scores[index] ?? 0))
+      const drawsSpent = current.draws.some((draw, index) => draw < (prev.draws[index] ?? 0))
+      const handSwapped = current.hands.some((hand, index) => {
+        const previous = prev.hands[index] ?? []
+        return hand.length !== previous.length || hand.some((id, cardIndex) => id !== previous[cardIndex])
+      })
+      if (scoreSpent || drawsSpent || handSwapped) sfx.tradeCard()
+    }
+  }, [state, seat, isSpectator])
+
+  // Chat chime only for new messages from someone else (own sends stay silent).
+  const seenChatIdsRef = useRef<Set<string> | null>(null)
+  useEffect(() => {
+    if (seenChatIdsRef.current === null) {
+      seenChatIdsRef.current = new Set(chatMessages.map((message) => message.id))
+      return
+    }
+    const seen = seenChatIdsRef.current
+    let incoming = false
+    for (const message of chatMessages) {
+      if (seen.has(message.id)) continue
+      seen.add(message.id)
+      if (message.senderId !== playerId) incoming = true
+    }
+    if (incoming) sfx.chatMessage()
+  }, [chatMessages, playerId])
+
+  const refreshFriendsNow = async () => {
+    if (!profile || !cloudFriendsEnabled(profile)) return
+    try {
+      const snapshot = await fetchFriends(profile)
+      setFriendSnapshot(snapshot)
+      setFriendVersion((version) => version + 1)
+    } catch {
+      // Keep the last known snapshot; Realtime or the next poll will refresh it.
+    }
+  }
+
+  const handleFriendResponse = async (requestId: string, accept: boolean) => {
+    if (!profile || !cloudFriendsEnabled(profile)) return
+    setFriendError('')
+    setFriendBusyKey(`req:${requestId}`)
+    try {
+      await respondFriendRequest(profile, requestId, accept)
+      if (accept) sfx.friendNotify()
+      await refreshFriendsNow()
+    } catch (err) {
+      setFriendError(err instanceof Error ? err.message : 'Could not update friend request')
+    } finally {
+      setFriendBusyKey(null)
+    }
+  }
+
+  const handleAddFriendById = async (targetProfileId: string) => {
+    if (!profile || !cloudFriendsEnabled(profile)) return
+    setFriendError('')
+    setFriendBusyKey(`add:${targetProfileId}`)
+    try {
+      await sendFriendRequestById(profile.id, targetProfileId)
+      await refreshFriendsNow()
+    } catch (err) {
+      setFriendError(err instanceof Error ? err.message : 'Could not send friend request')
+    } finally {
+      setFriendBusyKey(null)
+    }
+  }
+
   const invalidTimer = useRef<number | undefined>(undefined)
   const flashTimer = useRef<number | undefined>(undefined)
   const burstTimer = useRef<number | undefined>(undefined)
@@ -418,6 +715,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const turnLimit = state.turnLimitSec ?? 0
   const turnStarted = state.turnStartedAt ?? 0
   const timeoutKeyRef = useRef('')
+  const timeoutWarnRef = useRef('')
   const graceStartRef = useRef(0)
   const [effectiveStart, setEffectiveStart] = useState(turnStarted)
 
@@ -453,6 +751,14 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     ? Math.min(turnLimit, Math.max(0, Math.ceil((effectiveStart + turnLimit * 1000 - now) / 1000)))
     : null
   const urgentTimer = secondsLeft !== null && secondsLeft <= 10
+
+  useEffect(() => {
+    if (state.status !== 'playing' || turnLimit <= 0 || secondsLeft === null || secondsLeft > 10 || secondsLeft <= 0) return
+    const key = `${state.turn}:${turnStarted}:${effectiveStart}`
+    if (timeoutWarnRef.current === key) return
+    timeoutWarnRef.current = key
+    sfx.timeoutWarning()
+  }, [state.status, turnLimit, secondsLeft, state.turn, turnStarted, effectiveStart])
 
   useEffect(() => {
     if (!timeoutAuthority || isSpectator || state.status !== 'playing' || turnLimit <= 0 || secondsLeft === null || secondsLeft > 0) return
@@ -570,6 +876,12 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     : state.status === 'finished'
       ? 'FINISHED'
       : state.status === 'playing' && state.turn === activeSelectedSeat ? 'PLAYING' : 'WAITING'
+  const cloudProfile = profile && cloudMode && cloudFriendsEnabled(profile) ? profile : null
+  const incomingRequests = cloudProfile ? friendSnapshot.incoming : []
+  const currentFriendRequest = incomingRequests[0] ?? null
+  const selectedIncomingRequest = selectedPlayer && cloudProfile
+    ? friendSnapshot.incoming.find((request) => request.profileId === selectedPlayer.profileId) ?? null
+    : null
 
   const openSlots = RANKS.map((_, index) => index).filter((slot) => !state.board[slot])
   const bestOpenSlot = openSlots.reduce<number | null>((best, slot) => {
@@ -655,6 +967,11 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     localStorage.setItem('portau.turnTimer', String(value))
   }
 
+  const setSoundPref = (value: boolean) => {
+    setSoundOn(value)
+    setSfxEnabled(value)
+  }
+
   const startPointerDrag = (event: ReactPointerEvent<HTMLDivElement>, cardId: string) => {
     if (!canAct || event.button !== 0) return
     pointerStart.current = { cardId, startX: event.clientX, startY: event.clientY, moved: false }
@@ -706,6 +1023,38 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   return (
     <main className="table-root">
       <TableEnvironment />
+
+      {currentFriendRequest && (
+        <div className="friend-request-stack" role="status" aria-live="polite">
+          <div className="friend-request-banner">
+            <div className="friend-request-copy">
+              <p className="friend-request-title">FRIEND REQUEST: <strong>{currentFriendRequest.username}</strong></p>
+              {incomingRequests.length > 1 && (
+                <span className="friend-request-more">+{incomingRequests.length - 1} MORE</span>
+              )}
+            </div>
+            <div className="friend-request-actions">
+              <button
+                type="button"
+                className="friend-request-btn is-accept"
+                disabled={friendBusyKey === `req:${currentFriendRequest.id}`}
+                onClick={() => void handleFriendResponse(currentFriendRequest.id, true)}
+              >
+                {friendBusyKey === `req:${currentFriendRequest.id}` ? '...' : 'ACCEPT'}
+              </button>
+              <button
+                type="button"
+                className="friend-request-btn is-decline"
+                disabled={friendBusyKey === `req:${currentFriendRequest.id}`}
+                onClick={() => void handleFriendResponse(currentFriendRequest.id, false)}
+              >
+                DECLINE
+              </button>
+            </div>
+          </div>
+          {friendError && <p className="friend-request-error" role="alert">{friendError}</p>}
+        </div>
+      )}
 
       {!isSpectator && (
         <PlayerHud
@@ -976,6 +1325,12 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             ping={pingForSeat(activeSelectedSeat)}
             myProfile={profile ?? null}
             cloudMode={cloudMode}
+            incomingRequest={selectedIncomingRequest}
+            friendBusy={Boolean(selectedIncomingRequest && friendBusyKey === `req:${selectedIncomingRequest.id}`)}
+            friendError={friendError}
+            friendVersion={friendVersion}
+            onRespondFriend={(requestId, accept) => { void handleFriendResponse(requestId, accept) }}
+            onFriendsChanged={() => { void refreshFriendsNow() }}
             onClose={() => setSelectedSeat(null)}
           />
         )}
@@ -1047,7 +1402,16 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               <span>LOBBY ROSTER</span>
               <button className="drawer-close" onClick={() => setRosterOpen(false)} aria-label="Close roster">✕</button>
             </div>
-            <RosterList state={state} />
+            <RosterList
+              state={state}
+              profile={profile ?? null}
+              cloudMode={cloudMode}
+              friendSnapshot={friendSnapshot}
+              friendBusyKey={friendBusyKey}
+              friendError={friendError}
+              onRespondFriend={(requestId, accept) => { void handleFriendResponse(requestId, accept) }}
+              onAddFriend={(targetProfileId) => { void handleAddFriendById(targetProfileId) }}
+            />
           </motion.div>
         )}
       </AnimatePresence>
@@ -1150,6 +1514,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             onDragOnlyChange={setDragOnlyPref}
             turnTimer={turnTimer}
             onTurnTimerChange={setTurnTimerPref}
+            sfxEnabled={soundOn}
+            onSfxEnabledChange={setSoundPref}
             onOpenProfile={() => { setShowSettings(false); setShowProfile(true) }}
           />
         )}

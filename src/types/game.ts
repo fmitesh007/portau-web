@@ -107,6 +107,9 @@ export interface RoomState {
   turnStartedAt?: number
   turnLimitSec?: number
   status: 'waiting' | 'playing' | 'finished'
+  // Per-seat lobby ready flags; host seat 0 is never required to ready up.
+  ready?: boolean[]
+  startedByHost?: boolean
   winner: Seat | null
   winningSeats?: Seat[]
   revision: number
@@ -136,6 +139,8 @@ export type GameAction =
   | { type: 'addChips'; seat: Seat; amount: number }
   | { type: 'pass'; seat: Seat }
   | { type: 'timeout'; seat: Seat }
+  | { type: 'setReady'; seat: Seat; ready: boolean }
+  | { type: 'startMatch'; seat: Seat; fillWithBots?: boolean }
   | { type: 'rematch' }
   | { type: 'rematchVote'; seat: Seat; playerId: string }
 

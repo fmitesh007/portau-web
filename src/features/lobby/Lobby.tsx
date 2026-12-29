@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { applyAction, createRoom, makeCode, reconcileBetMulti, STARTING_CHIPS, TRADES_PER_TURN } from '../../lib/game/cards'
+import { applyAction, createRoom, makeCode, reconcileBetMulti, STARTING_CHIPS } from '../../lib/game/cards'
 import {
   addToQueue,
   countRecentQueue,
@@ -29,7 +29,8 @@ import {
 } from '../../lib/network/p2p'
 import { cloudMode, transportLabel } from '../../lib/network/transport'
 import { saveProfile } from '../../lib/profile/auth'
-import type { GameMode, GameTransport, PlayerCount, Profile, RoomState, Seat, Session } from '../../types/game'
+import { isSfxEnabled, setSfxEnabled, sfx } from '../../lib/sfx'
+import type { GameAction, GameMode, GameTransport, PlayerCount, Profile, RoomState, Seat, Session } from '../../types/game'
 import { AvatarFrame } from '../../components/ui/AvatarFrame'
 import { AuthModal } from '../../components/modals/AuthModal'
 import { ChatPanel, useRoomChat } from '../../components/ui/ChatPanel'
@@ -37,6 +38,7 @@ import { ChipStoreModal } from '../../components/modals/ChipStoreModal'
 import { FriendsModal } from '../../components/modals/FriendsModal'
 import { FullscreenButton } from '../../components/ui/FullscreenButton'
 import { ProfileModal } from '../../components/modals/ProfileModal'
+import { SettingsModal } from '../../components/modals/SettingsModal'
 import { StakeModal } from '../../components/modals/StakeModal'
 
 type Props = {
@@ -92,6 +94,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const [showProfile, setShowProfile] = useState(false)
   const [showFriends, setShowFriends] = useState(false)
   const [showStore, setShowStore] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [dragOnly, setDragOnly] = useState(() => localStorage.getItem('portau.dragOnly') === 'true')
+  const [turnTimer, setTurnTimer] = useState(() => localStorage.getItem('portau.turnTimer') !== 'false')
+  const [soundOn, setSoundOn] = useState(() => isSfxEnabled())
   const [adState, setAdState] = useState({ claims: 0, cooldownUntil: 0 })
   const [room, setRoom] = useState<RoomState | null>(null)
   const [copied, setCopied] = useState(false)
@@ -110,6 +116,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const mySessionRef = useRef<Session | null>(null)
   const chatRef = useRef<RoomState['chat']>(undefined)
   const cloudAttemptRef = useRef<AbortController | null>(null)
+  const seenIncomingRef = useRef<Set<string> | null>(null)
 
   useEffect(() => { roomRef.current = room }, [room])
   useEffect(() => { mySessionRef.current = mySession }, [mySession])
@@ -136,6 +143,21 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const selectMode = (next: GameMode) => {
     setGameMode(next)
     localStorage.setItem('portau.gamemode', next)
+  }
+
+  const setDragOnlyPref = (value: boolean) => {
+    setDragOnly(value)
+    localStorage.setItem('portau.dragOnly', String(value))
+  }
+
+  const setTurnTimerPref = (value: boolean) => {
+    setTurnTimer(value)
+    localStorage.setItem('portau.turnTimer', String(value))
+  }
+
+  const setSoundPref = (value: boolean) => {
+    setSoundOn(value)
+    setSfxEnabled(value)
   }
 
   const clearQueue = () => {
@@ -311,9 +333,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const launch = async (build: (base: RoomState) => RoomState) => {
     const initial = roomRef.current
     if (!initial) return
-    started.current = true
     let base = initial
     let next = build(base)
+    if (next === base) throw new Error('Waiting for all players to ready up')
+    started.current = true
     try {
       if (cloudMode) {
         // Re-read before writing so a player or spectator who just joined is kept and the revision matches.
@@ -325,6 +348,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
             roomRef.current = fresh
             setRoom(fresh)
             next = build(base)
+            if (next === base) throw new Error('Waiting for all players to ready up')
           }
           saved = await saveRoom(next, base.revision)
           if (!saved) await new Promise((resolve) => window.setTimeout(resolve, 120))
@@ -360,24 +384,14 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     }
   }
 
-  const buildWithBots = (base: RoomState) => {
-    let next = base
-    for (let seat = 0; seat < next.players.length; seat++) {
-      if (!next.players[seat].name) {
-        next = applyAction(next, { type: 'join', seat: seat as Seat, name: 'CEPHALON HONRA', isBot: true })
-      }
-    }
-    return next
-  }
-
-  const startWithBots = async () => {
+  const startHostMatch = async (fillWithBots: boolean) => {
     const current = roomRef.current
     if (!current) return
     if (chips < (current.bet ?? 0)) { setError(NOT_ENOUGH_CHIPS); return }
     setBusy(true)
     setError('')
     try {
-      await launch(buildWithBots)
+      await launch((base) => applyAction(base, { type: 'startMatch', seat: 0, fillWithBots }))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the match')
     } finally {
@@ -385,35 +399,38 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     }
   }
 
-  const startMatch = async () => {
+  const toggleReady = async (ready: boolean) => {
     const current = roomRef.current
-    if (!current) return
-    const seats = current.players.map((player, seat) => player.name ? seat : -1).filter((seat) => seat >= 0)
-    if (seats.length < 2 || chips < (current.bet ?? 0)) { setError(NOT_ENOUGH_CHIPS); return }
-    setBusy(true)
+    const session = mySessionRef.current
+    if (!current || !session || session.role !== 'player' || session.seat === 0) return
+    const action: GameAction = { type: 'setReady', seat: session.seat, ready }
     setError('')
+    if (p2pRef.current) {
+      p2pRef.current.dispatch(action)
+      return
+    }
     try {
-      await launch((base) => {
-        const named = base.players.map((player, seat) => player.name ? seat : -1).filter((seat) => seat >= 0)
-        if (named.length < 2) return base
-        const count = named.length as PlayerCount
-        return {
-          ...base,
-          playerCount: count,
-          players: named.map((seat) => base.players[seat]),
-          scores: named.map((seat) => base.scores[seat] ?? 0),
-          draws: named.map((seat) => base.draws?.[seat] ?? TRADES_PER_TURN),
-          drawnThisTurn: named.map((seat) => base.drawnThisTurn?.[seat] ?? []),
-          turn: 0,
-          turnStartedAt: Date.now(),
-          status: 'playing',
-          revision: base.revision + 1,
+      let base = current
+      let next = applyAction(base, action)
+      if (next === base) return
+      let saved = await saveRoom(next, base.revision)
+      if (!saved) {
+        const fresh = await fetchRoom(base.code)
+        if (!fresh) throw new Error(ROOM_NOT_FOUND)
+        base = fresh
+        next = applyAction(base, action)
+        if (next === base) {
+          roomRef.current = fresh
+          setRoom(fresh)
+          return
         }
-      })
+        saved = await saveRoom(next, base.revision)
+        if (!saved) throw new Error('Room changed while updating ready state. Try again.')
+      }
+      roomRef.current = next
+      setRoom(next)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start the match')
-    } finally {
-      setBusy(false)
+      setError(err instanceof Error ? err.message : 'Could not update ready state')
     }
   }
 
@@ -768,17 +785,35 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
 
   // Friend request badge + list polling.
   useEffect(() => {
-    if (!profile) { setFriendSnapshot(EMPTY_FRIENDS); return }
+    if (!profile) { seenIncomingRef.current = null; setFriendSnapshot(EMPTY_FRIENDS); return }
     let cancelled = false
     const load = () => {
       void fetchFriends(profile)
-        .then((snapshot) => { if (!cancelled) setFriendSnapshot(snapshot) })
+        .then((snapshot) => {
+          if (cancelled) return
+          if (seenIncomingRef.current === null) {
+            seenIncomingRef.current = new Set(snapshot.incoming.map((item) => item.id))
+          }
+          setFriendSnapshot(snapshot)
+        })
         .catch(() => {})
     }
     load()
     const timer = window.setInterval(load, cloudMode ? 10000 : 3000)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [profile?.id, profile?.username, profile?.isGuest])
+
+  useEffect(() => {
+    const seen = seenIncomingRef.current
+    if (!seen) return
+    let added = false
+    for (const request of friendSnapshot.incoming) {
+      if (seen.has(request.id)) continue
+      seen.add(request.id)
+      added = true
+    }
+    if (added) sfx.friendNotify()
+  }, [friendSnapshot.incoming])
 
   // Report lobby/searching presence so the app-level friends presence channel stays accurate.
   useEffect(() => {
@@ -843,6 +878,18 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const namedPlayers = room?.players.filter((player) => player.name) ?? []
   const isHost = Boolean(mySession?.isHost)
   const spectator = mySession?.role === 'spectator'
+  const totalSeats = room ? room.playerCount ?? room.players.length : 0
+  const joinedSelf = Boolean(room && mySession && mySession.role === 'player' && mySession.seat > 0 && room.players[mySession.seat]?.name)
+  const selfReady = Boolean(room && joinedSelf && mySession && room.ready?.[mySession.seat])
+  const allJoinedHumansReady = Boolean(room && room.players.every((player, seat) => seat === 0 || !player.name || player.isBot || Boolean(room.ready?.[seat])))
+  const seatsFull = totalSeats > 0 && namedPlayers.length >= totalSeats
+  const hasEmptySeats = Boolean(room && room.players.some((player) => !player.name))
+  const otherJoinedHumans = Boolean(room && room.players.some((player, seat) => seat > 0 && player.name && !player.isBot))
+  const canStartMatch = Boolean(room && namedPlayers.length >= 2 && allJoinedHumansReady)
+  const waitingStatus = seatsFull && allJoinedHumansReady && namedPlayers.length >= 2
+    ? 'ALL PLAYERS READY — HOST MAY START'
+    : 'WAITING FOR PLAYERS...'
+  const botFillLabel = hasEmptySeats && otherJoinedHumans ? 'FILL EMPTY SEATS WITH CEPHALON HONRA' : 'START WITH BOTS'
   const pendingFriendCount = friendSnapshot.incoming.length
   const inviteRoom: InviteRoom | undefined = screen === 'waiting' && room
     ? { code: room.code, gameMode: room.gameMode, playerCount: room.playerCount ?? room.players.length, bet: room.bet ?? 0 }
@@ -895,6 +942,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
                 <button className="ghost-button" onClick={() => setShowAuth(true)}>SIGN IN / REGISTER</button>
               </>
             )}
+            <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings" title="Settings">⚙</button>
             <FullscreenButton />
           </div>
         </div>
@@ -1001,8 +1049,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         {screen === 'waiting' && room && (
           <div className="lobby-waiting-grid mt-5 text-left">
             <div className="lobby-compact-section">
-              <p className="font-rajdhani text-xs tracking-[0.4em] text-cyan-200/70 text-center">
-                {(room.playerCount ?? room.players.length) > 2 ? 'WAITING FOR PLAYERS...' : 'WAITING FOR OPPONENT...'}
+              <p className={`lobby-waiting-status font-rajdhani text-xs tracking-[0.4em] text-center ${waitingStatus.startsWith('ALL') ? 'is-ready' : ''}`}>
+                {waitingStatus}
               </p>
               <div className="lobby-invite">
                 <p className="font-rajdhani text-[10px] tracking-[0.35em] text-white/45">INVITE / ROOM CODE</p>
@@ -1020,17 +1068,30 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
                 PLAYERS ({namedPlayers.length}/{room.playerCount ?? room.players.length})
               </p>
               <div className="lobby-players mt-2">
-                {room.players.map((player, seat) => (
-                  <div key={seat} className={`lobby-player ${player.name ? '' : 'is-empty'}`}>
-                    <AvatarFrame variant={seat === 0 ? 'cyan' : 'silver'} className="h-9 w-9" glyphId={player.glyphId} avatarUrl={player.avatarUrl} />
-                    <div className="min-w-0 flex-1 text-left">
-                      <p className="font-rajdhani text-[10px] tracking-widest text-white/45">
-                        {seat === 0 ? 'HOST' : `P${seat + 1}`}{mySession?.seat === seat && !spectator ? ' · YOU' : ''}{player.isBot ? ' · BOT' : ''}
-                      </p>
-                      <p className="truncate font-chakra text-xs tracking-widest text-white">{player.name || 'WAITING...'}</p>
+                {room.players.map((player, seat) => {
+                  const isSelfSeat = mySession?.seat === seat && !spectator
+                  const playerReady = seat === 0 || player.isBot || Boolean(room.ready?.[seat])
+                  return (
+                    <div key={seat} className={`lobby-player ${player.name ? '' : 'is-empty'}`}>
+                      <AvatarFrame variant={seat === 0 ? 'cyan' : 'silver'} className="h-9 w-9" glyphId={player.glyphId} avatarUrl={player.avatarUrl} />
+                      <div className="min-w-0 flex-1 text-left">
+                        <p className="lobby-player-meta font-rajdhani text-[10px] tracking-widest text-white/45">
+                          <span className="lobby-player-seat">{seat === 0 ? 'HOST' : `P${seat + 1}`}</span>
+                          {isSelfSeat && <span className="lobby-player-tag">YOU</span>}
+                          {player.isBot && <span className="lobby-player-tag">BOT</span>}
+                        </p>
+                        <p className="truncate font-chakra text-xs tracking-widest text-white">{player.name || 'OPEN SEAT'}</p>
+                      </div>
+                      {!player.name ? (
+                        <span className="lobby-ready-badge is-waiting">WAITING...</span>
+                      ) : playerReady ? (
+                        <span className="lobby-ready-badge is-ready">READY</span>
+                      ) : (
+                        <span className="lobby-ready-badge is-not-ready">NOT READY</span>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
               <p className="mt-3 font-rajdhani text-[11px] tracking-[0.3em] text-white/45">
                 SPECTATORS ({room.spectators?.length ?? 0})
@@ -1046,10 +1107,20 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
                 </div>
               )}
               {error && <p className="mt-3 font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
+              {joinedSelf && (
+                <button
+                  className={`action-button lobby-ready-toggle mt-3 w-full ${selfReady ? 'is-ready' : ''}`}
+                  disabled={busy}
+                  onClick={() => void toggleReady(!selfReady)}
+                >
+                  {selfReady ? 'CANCEL READY' : 'MARK READY'}
+                </button>
+              )}
               {isHost && (
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  <button className="action-button" disabled={busy} onClick={() => void startWithBots()}>START WITH BOTS</button>
-                  <button className="action-button" disabled={busy || namedPlayers.length < 2} onClick={() => void startMatch()}>START MATCH</button>
+                <div className="mt-3 grid gap-2">
+                  <button className="action-button" disabled={busy || !canStartMatch} onClick={() => void startHostMatch(false)}>START MATCH</button>
+                  {!canStartMatch && <p className="lobby-ready-caption">Waiting for all players to ready up</p>}
+                  <button className="ghost-button lobby-bot-fill w-full" disabled={busy || !allJoinedHumansReady} onClick={() => void startHostMatch(true)}>{botFillLabel}</button>
                 </div>
               )}
               <button className="ghost-button mt-2 w-full" onClick={() => void leaveWaiting()}>
@@ -1148,6 +1219,26 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
             claims: Math.min(prev.claims + 1, 3),
             cooldownUntil: Date.now() + 30_000,
           }))}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          code={room?.code ?? 'LOBBY'}
+          gameMode={gameMode}
+          dragOnly={dragOnly}
+          onDragOnlyChange={setDragOnlyPref}
+          turnTimer={turnTimer}
+          onTurnTimerChange={setTurnTimerPref}
+          sfxEnabled={soundOn}
+          onSfxEnabledChange={setSoundPref}
+          onOpenProfile={profile ? () => { setShowSettings(false); setShowProfile(true) } : undefined}
+          onClose={() => setShowSettings(false)}
+          onLeave={() => { setShowSettings(false); if (screen === 'waiting') void leaveWaiting() }}
+          profile={profile}
+          onProfileChange={(next) => onProfileChange(next)}
+          onLogout={() => onProfileChange(null)}
+          transportLabel={transportLabel}
         />
       )}
     </main>
