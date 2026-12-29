@@ -17,7 +17,16 @@ import {
   type GlobalPresenceCounts,
 } from '../../lib/network/supabase'
 import { fetchFriends, type FriendSnapshot, type FriendStatus } from '../../lib/friends'
-import { createP2PHost, createP2PQuickHost, joinP2P, joinP2PQuick, PEER_ID_UNAVAILABLE } from '../../lib/network/p2p'
+import {
+  CLOUD_QUICK_P2P_TIMEOUT_MS,
+  createCloudQuickP2PHost,
+  createP2PHost,
+  createP2PQuickHost,
+  joinCloudQuickP2P,
+  joinP2P,
+  joinP2PQuick,
+  PEER_ID_UNAVAILABLE,
+} from '../../lib/network/p2p'
 import { cloudMode, transportLabel } from '../../lib/network/transport'
 import { saveProfile } from '../../lib/profile/auth'
 import type { GameMode, GameTransport, PlayerCount, Profile, RoomState, Seat, Session } from '../../types/game'
@@ -100,6 +109,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const p2pRef = useRef<GameTransport | null>(null)
   const mySessionRef = useRef<Session | null>(null)
   const chatRef = useRef<RoomState['chat']>(undefined)
+  const cloudAttemptRef = useRef<AbortController | null>(null)
 
   useEffect(() => { roomRef.current = room }, [room])
   useEffect(() => { mySessionRef.current = mySession }, [mySession])
@@ -133,6 +143,33 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     queueId.current = null
     if (id) void deleteQueueEntry(id).catch(() => {})
     else if (queueProfileId) void removeFromQueue(queueProfileId).catch(() => {})
+  }
+
+  // Cloud quick match is already paired in Supabase; try PeerJS for up to 4s, then use Realtime sync.
+  const startCloudQuickMatch = (role: 'host' | 'joiner', session: Session, paired: RoomState) => {
+    if (started.current) return
+    started.current = true
+    const attempt = new AbortController()
+    cloudAttemptRef.current?.abort()
+    cloudAttemptRef.current = attempt
+    clearQueue()
+    const connecting = role === 'host'
+      ? createCloudQuickP2PHost(paired.code, paired, CLOUD_QUICK_P2P_TIMEOUT_MS, attempt.signal)
+      : joinCloudQuickP2P(paired.code, paired, { name: playerName, chips }, CLOUD_QUICK_P2P_TIMEOUT_MS, attempt.signal)
+    const enter = (transport: GameTransport | null) => {
+      if (attempt.signal.aborted) {
+        transport?.close()
+        return
+      }
+      if (cloudAttemptRef.current === attempt) cloudAttemptRef.current = null
+      p2pRef.current = transport
+      onStart({
+        ...session,
+        transport: transport ?? undefined,
+        chat: transport?.recentChat ?? session.chat ?? paired.chat,
+      }, paired)
+    }
+    void connecting.then(enter, () => enter(null))
   }
 
   const watchHostMatch = (transport: GameTransport) => {
@@ -415,6 +452,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     setPresenceFailed(false)
     setPresenceCounts(null)
     setFallbackSearching(null)
+    cloudAttemptRef.current?.abort()
+    cloudAttemptRef.current = null
     started.current = false
     queueId.current = null
     setRoom(null)
@@ -428,9 +467,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
           try {
             const joined = await joinQuickRoom(existing.code, amount)
             if (started.current) return
-            started.current = true
             clearQueue()
-            onStart(joined.session, joined.room)
+            startCloudQuickMatch('joiner', joined.session, joined.room)
             return
           } catch {
             // The room changed or started while joining; fall through and host our own room.
@@ -492,6 +530,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   }
 
   const cancelSearch = async () => {
+    cloudAttemptRef.current?.abort()
+    cloudAttemptRef.current = null
     started.current = true
     unsubscribe.current?.()
     unsubscribe.current = null
@@ -634,10 +674,9 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     const enterHostMatch = (incoming: RoomState) => {
       if (started.current || switching) return
       if (incoming.status === 'playing' && incoming.players.some((player, seat) => seat > 0 && player.name)) {
-        started.current = true
         clearQueue()
         cleanup()
-        onStart(session, incoming)
+        startCloudQuickMatch('host', session, incoming)
         return
       }
       if (incoming.revision >= (roomRef.current?.revision ?? 0)) {
@@ -661,11 +700,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         switching = true
         const joined = await joinQuickRoom(found.code, bet)
         if (started.current) return
-        started.current = true
         clearQueue()
         cleanup()
         void deleteRoom(room.code).catch(() => {})
-        onStart(joined.session, joined.room)
+        startCloudQuickMatch('joiner', joined.session, joined.room)
       } catch {
         switching = false
       }
@@ -685,9 +723,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         if (!found || cancelled || started.current) return
         const joined = await joinQuickRoom(found.code, bet)
         if (cancelled || started.current) return
-        started.current = true
         clearQueue()
-        onStart(joined.session, joined.room)
+        startCloudQuickMatch('joiner', joined.session, joined.room)
       } catch {
         // Keep searching; the next poll retries with a fresh row.
       }
@@ -793,6 +830,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   }
 
   useEffect(() => () => {
+    cloudAttemptRef.current?.abort()
+    cloudAttemptRef.current = null
     unsubscribe.current?.()
     if (!started.current) p2pRef.current?.close()
     if (queueId.current) void deleteQueueEntry(queueId.current)

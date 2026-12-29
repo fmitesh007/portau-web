@@ -72,11 +72,16 @@ export default function App() {
 
   useEffect(() => {
     if (!session || session.mode !== 'online' || !cloudMode || session.transport) return
-    return subscribeRoom(session.code, (incoming) => {
+    let active = true
+    const apply = (incoming: RoomState) => {
       if ((roomRef.current?.revision ?? 0) > incoming.revision) return
       roomRef.current = incoming
       setRoom(incoming)
-    })
+    }
+    const stop = subscribeRoom(session.code, apply)
+    // Catch any opponent update that landed while the match was being paired/handed off.
+    void fetchRoom(session.code).then((fresh) => { if (active && fresh) apply(fresh) }).catch(() => {})
+    return () => { active = false; stop() }
   }, [session])
 
   const commit = useCallback(

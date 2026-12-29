@@ -378,6 +378,108 @@ export async function joinP2P(
   })
 }
 
+export const CLOUD_QUICK_P2P_TIMEOUT_MS = 4000
+
+// Cloud quick match already paired in Supabase; only now expose the room peer ID.
+export function createCloudQuickP2PHost(
+  code: string,
+  state: RoomState,
+  timeoutMs = CLOUD_QUICK_P2P_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<P2PTransport | null> {
+  let peer: Peer
+  try {
+    peer = new Peer(`portau-room-${code}`)
+  } catch {
+    return Promise.resolve(null)
+  }
+  const transport = new P2PTransport(peer, state, 'host')
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: number
+    const finish = (value: P2PTransport | null) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      if (!value) transport.close()
+      resolve(value)
+    }
+    const onAbort = () => finish(null)
+    timer = window.setTimeout(() => finish(null), timeoutMs)
+    if (signal?.aborted) { finish(null); return }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    peer.once('error', () => finish(null))
+    peer.on('connection', (connection) => {
+      if (settled) { connection.close(); return }
+      const onData = (data: unknown) => {
+        if (!isHelloMessage(data)) return
+        connection.off('data', onData)
+        const ready = () => {
+          if (settled) { connection.close(); return }
+          transport.attach(connection, { role: 'player', seat: 1 })
+          connection.send({ type: 'start', state: transport.currentState ?? state })
+          finish(transport)
+        }
+        if (connection.open) ready()
+        else connection.once('open', ready)
+      }
+      connection.on('data', onData)
+    })
+  })
+}
+
+// Joiner side: connect to the host's room peer after Supabase pairing; null means use Realtime.
+export function joinCloudQuickP2P(
+  code: string,
+  state: RoomState,
+  identity: { name: string; chips: number },
+  timeoutMs = CLOUD_QUICK_P2P_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<P2PTransport | null> {
+  let peer: Peer
+  try {
+    peer = new Peer()
+  } catch {
+    return Promise.resolve(null)
+  }
+  const transport = new P2PTransport(peer, state, 'joiner')
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: number
+    const finish = (value: P2PTransport | null) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      if (!value) transport.close()
+      resolve(value)
+    }
+    const onAbort = () => finish(null)
+    timer = window.setTimeout(() => finish(null), timeoutMs)
+    if (signal?.aborted) { finish(null); return }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    peer.once('error', () => finish(null))
+    peer.once('open', () => {
+      if (settled) return
+      const connection = peer.connect(`portau-room-${code}`, { reliable: true })
+      connection.on('open', () => {
+        if (settled) { connection.close(); return }
+        connection.send({ type: 'hello', name: identity.name, chips: identity.chips, preferredBet: state.bet ?? 0 })
+      })
+      connection.on('data', (data: unknown) => {
+        if (settled || !isWireMessage(data)) return
+        if (data.type === 'error') { finish(null); return }
+        if (data.type !== 'start' && data.type !== 'welcome' && data.type !== 'state') return
+        transport.attach(connection, { role: 'player', seat: 1 })
+        finish(transport)
+      })
+      connection.on('error', () => finish(null))
+      connection.on('close', () => finish(null))
+    })
+  })
+}
+
 // Quick match uses one shared peer ID per mode; whoever claims it hosts the pairing.
 export async function createP2PQuickHost(
   id: string,
