@@ -2613,3 +2613,31 @@ input:-webkit-autofill:focus {
   .roster-friend-btn { padding: 0.08rem 0.24rem; font-size: 0.48rem; }
   .roster-friend-tag { font-size: 0.48rem; }
 }
+
+/* In-match exit button: low-key HUD control, context-aware label */
+.match-exit-button {
+  flex: none;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(4, 12, 17, 0.58);
+  color: rgba(214, 238, 247, 0.68);
+}
+.match-exit-button:hover,
+.match-exit-button:focus-visible {
+  border-color: rgba(255, 130, 120, 0.5);
+  background: rgba(80, 22, 18, 0.28);
+  color: #ffd4cf;
+  outline: none;
+}
+.match-exit-button.is-custom:hover,
+.match-exit-button.is-custom:focus-visible {
+  border-color: rgba(0, 216, 255, 0.5);
+  background: rgba(0, 120, 145, 0.16);
+  color: #d8f8ff;
+}
+.match-exit-short { display: none; }
+
+@media (orientation: landscape) and (max-width: 960px), (orientation: landscape) and (max-height: 500px) {
+  .match-exit-button.hud-icon-text { padding: 0.15rem 0.35rem; font-size: 0.54rem; }
+  .match-exit-long { display: none; }
+  .match-exit-short { display: inline; }
+}

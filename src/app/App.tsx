@@ -241,6 +241,7 @@ export default function App() {
           onProfileChange={(next) => { profileRef.current = next; setProfile(next) }}
           onLogout={() => changeProfile(null)}
           isOnline={session.mode === 'online'}
+          isCustom={Boolean(session.custom)}
           transportLabel={transportLabel}
           disconnected={disconnected}
           timeoutAuthority={timeoutAuthority}

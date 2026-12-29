@@ -237,7 +237,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       const stacks = [chips, ...Array.from({ length: playerCount - 1 }, () => Math.max(STARTING_CHIPS, amount))]
       const fresh = createRoom(roomCode, names, gameMode, stacks, false, amount, playerCount, savedTurnLimit())
       fresh.players[0] = { ...fresh.players[0], ...identity }
-      const session: Session = { code: roomCode, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true }
+      const session: Session = { code: roomCode, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true, custom: true }
       if (cloudMode) {
         await insertRoom(fresh, false)
         enterWaiting(session, fresh)
@@ -273,7 +273,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       if (joined === remote) throw new Error(ROOM_NOT_FOUND)
       if (!(await saveRoom(joined, remote.revision))) throw new Error('Room changed while joining. Try again.')
       return {
-        session: { code: target, seat: 0, mode: 'online', name: playerName, playerId, role: 'spectator', spectatorId: playerId, baseRevision: joined.revision },
+        session: { code: target, seat: 0, mode: 'online', name: playerName, playerId, role: 'spectator', spectatorId: playerId, baseRevision: joined.revision, custom: true },
         room: joined,
       }
     }
@@ -282,7 +282,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     if (joined === remote) throw new Error(ROOM_NOT_FOUND)
     if (!(await saveRoom(joined, remote.revision))) throw new Error('Room changed while joining. Try again.')
     return {
-      session: { code: target, seat: freeSeat, mode: 'online', name: playerName, playerId, role: 'player', baseRevision: joined.revision },
+      session: { code: target, seat: freeSeat, mode: 'online', name: playerName, playerId, role: 'player', baseRevision: joined.revision, custom: true },
       room: joined,
     }
   }
@@ -314,6 +314,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         spectatorId,
         chat,
         transport,
+        custom: true,
       }
       // Spectating a match already in progress (or finished) goes straight to the table.
       if (state.status !== 'waiting') {
@@ -380,7 +381,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         chat: p2pRef.current?.recentChat ?? (chatRef.current?.length ? chatRef.current : session?.chat ?? next.chat),
       }, next)
     } else {
-      onStart({ code: next.code, seat: 0, mode: 'local', name: playerName, playerId, role: 'player' }, next)
+      onStart({ code: next.code, seat: 0, mode: 'local', name: playerName, playerId, role: 'player', custom: true }, next)
     }
   }
 

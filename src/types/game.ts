@@ -167,6 +167,7 @@ export interface Session {
   role: PlayerRole
   spectatorId?: string
   isHost?: boolean
+  custom?: boolean
   chat?: ChatMessage[]
   baseRevision?: number
   transport?: GameTransport

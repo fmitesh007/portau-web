@@ -44,6 +44,7 @@ type Props = {
   onProfileChange?: (profile: Profile | null) => void
   onLogout?: () => void
   isOnline?: boolean
+  isCustom?: boolean
   transportLabel?: string
   disconnected?: boolean
   // Local, P2P host, or the Cloud current player may fire the turn timeout.
@@ -508,7 +509,7 @@ function RosterList({ state, profile, cloudMode, friendSnapshot, friendBusyKey, 
   )
 }
 
-export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected, timeoutAuthority = false, friendPresence = {} }: Props) {
+export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, isCustom = false, transportLabel, disconnected, timeoutAuthority = false, friendPresence = {} }: Props) {
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null)
   const [discardOver, setDiscardOver] = useState(false)
   const [showStore, setShowStore] = useState(false)
@@ -1163,6 +1164,18 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             {isSpectator && (
               <button className="hud-toggle hud-icon-text is-leave" onClick={onLeave} title="Leave spectate" aria-label="Leave spectate">
                 LEAVE SPECTATE
+              </button>
+            )}
+            {!isSpectator && (
+              <button
+                type="button"
+                className={`hud-toggle hud-icon-text match-exit-button ${isCustom ? 'is-custom' : ''}`}
+                onClick={onLeave}
+                aria-label={isCustom ? 'Back to lobby' : 'Leave match'}
+                title={isCustom ? 'Back to lobby' : 'Leave match'}
+              >
+                <span className="match-exit-long">{isCustom ? 'BACK TO LOBBY' : 'LEAVE MATCH'}</span>
+                <span className="match-exit-short" aria-hidden="true">{isCustom ? 'LOBBY' : 'LEAVE'}</span>
               </button>
             )}
             {!isSpectator && (
