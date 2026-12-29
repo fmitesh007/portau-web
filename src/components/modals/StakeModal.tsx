@@ -5,6 +5,7 @@ import { clampBet } from '../../lib/game/cards'
 type Props = {
   chips: number
   confirmLabel: string
+  lockZero?: boolean
   onConfirm: (bet: number) => void
   onClose: () => void
 }
@@ -17,11 +18,11 @@ const PRESETS = [
   { label: '10,000', value: 10000 },
 ]
 
-export function StakeModal({ chips, confirmLabel, onConfirm, onClose }: Props) {
+export function StakeModal({ chips, confirmLabel, lockZero = false, onConfirm, onClose }: Props) {
   const [preset, setPreset] = useState(0)
   const [custom, setCustom] = useState('')
 
-  const bet = clampBet(custom === '' ? preset : Number(custom), chips)
+  const bet = lockZero ? 0 : clampBet(custom === '' ? preset : Number(custom), chips)
 
   return (
     <motion.div
@@ -54,8 +55,8 @@ export function StakeModal({ chips, confirmLabel, onConfirm, onClose }: Props) {
             {PRESETS.map(({ label, value }) => (
               <button
                 key={value}
-                className={`stake-preset ${bet === value ? 'is-active' : ''}`}
-                disabled={value > chips}
+                className={`stake-preset ${(lockZero ? value === 0 : bet === value) ? 'is-active' : ''}`}
+                disabled={lockZero ? value > 0 : value > chips}
                 onClick={() => { setPreset(value); setCustom('') }}
               >
                 {label}
@@ -71,18 +72,24 @@ export function StakeModal({ chips, confirmLabel, onConfirm, onClose }: Props) {
               min="0"
               step="1"
               inputMode="numeric"
-              value={custom}
+              value={lockZero ? '' : custom}
+              disabled={lockZero}
               onChange={(event) => setCustom(event.target.value)}
-              placeholder="Custom chips"
+              placeholder={lockZero ? 'Locked to 0' : 'Custom chips'}
             />
           </label>
           <p className="lobby-stake-value mt-3">STAKE: ◇ {bet.toLocaleString()}</p>
           <p className="lobby-stake-warning">MAX: ◇ {chips.toLocaleString()}</p>
+          {lockZero && (
+            <p className="lobby-stake-warning experimental-stake-note">
+              EXPERIMENTAL P2P · 0 STAKE ONLY (chips saved from Store/Ads still persist in Cloud)
+            </p>
+          )}
         </div>
 
         <footer className="store-footer">
           <button className="ghost-button" onClick={onClose}>CANCEL</button>
-          <button className="action-button" onClick={() => onConfirm(clampBet(bet, chips))}>{confirmLabel}</button>
+          <button className="action-button" onClick={() => onConfirm(lockZero ? 0 : clampBet(bet, chips))}>{confirmLabel}</button>
         </footer>
       </motion.div>
     </motion.div>

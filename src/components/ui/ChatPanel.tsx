@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatMessage, GameTransport, PlayerRole, Seat } from '../../types/game'
 import { MAX_CHAT_MESSAGES } from '../../lib/game/cards'
 import { sendChat as sendCloudChat, subscribeChat as subscribeCloudChat } from '../../lib/network/supabase'
-import { cloudMode } from '../../lib/network/transport'
+import { isCloudAuthEnabled } from '../../lib/transport'
 import { AvatarFrame } from './AvatarFrame'
 
 type Sender = Pick<ChatMessage, 'senderId' | 'name' | 'glyphId' | 'role' | 'seat'>
@@ -20,7 +20,7 @@ export function useRoomChat(code: string | null, transport?: GameTransport, init
       setMessages((prev) => prev.some((item) => item.id === msg.id) ? prev : [...prev, msg].slice(-MAX_CHAT_MESSAGES))
     }
     const offTransport = transport?.onChat?.(push)
-    const offCloud = !transport && cloudMode ? subscribeCloudChat(code, push) : null
+    const offCloud = !transport && isCloudAuthEnabled ? subscribeCloudChat(code, push) : null
     return () => { offTransport?.(); offCloud?.() }
   }, [code, transport])
 
@@ -37,7 +37,7 @@ export function useRoomChat(code: string | null, transport?: GameTransport, init
     }
     setMessages((prev) => [...prev, msg].slice(-MAX_CHAT_MESSAGES))
     if (transport?.sendChat) transport.sendChat(msg)
-    else if (cloudMode) sendCloudChat(code, msg)
+    else if (isCloudAuthEnabled) sendCloudChat(code, msg)
     return true
   }, [code, transport])
 

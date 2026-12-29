@@ -15,7 +15,7 @@ import {
   type FriendStatus,
 } from '../../lib/friends'
 
-type InviteRoom = { code: string; gameMode: GameMode; playerCount: number; bet: number }
+type InviteRoom = { code: string; gameMode: GameMode; playerCount: number; bet: number; transport: 'p2p' | 'cloud' }
 
 type Props = {
   profile: Profile
@@ -135,6 +135,7 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
         type: 'room-invite',
         fromName: profile.username,
         code: inviteRoom.code,
+        transport: inviteRoom.transport,
         gameMode: inviteRoom.gameMode,
         playerCount: inviteRoom.playerCount,
         bet: inviteRoom.bet,
@@ -268,7 +269,7 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
 
           {inviteRoom && (
             <p className="friends-note">
-              Your room: <strong>{inviteRoom.code}</strong> · {inviteRoom.gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'} · STAKE ◇ {inviteRoom.bet.toLocaleString()}
+              Your room: <strong>{inviteRoom.code}</strong> · {inviteRoom.gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'} · {inviteRoom.transport === 'p2p' ? 'EXPERIMENTAL P2P · 0 STAKE' : `STAKE ◇ ${inviteRoom.bet.toLocaleString()}`}
             </p>
           )}
         </div>

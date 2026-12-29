@@ -120,6 +120,8 @@ export interface RoomState {
   chat?: ChatMessage[]
   // Optional per-seat latency (ms) reported via presence/heartbeat.
   playerPings?: Record<number, number>
+  // Seat that abandoned an active match (best-effort Cloud forfeit).
+  forfeitedBy?: Seat
 }
 
 // What a viewer is allowed to render. Opponent hands may be redacted.
@@ -145,6 +147,7 @@ export type GameAction =
   | { type: 'startMatch'; seat: Seat; fillWithBots?: boolean }
   | { type: 'rematch' }
   | { type: 'rematchVote'; seat: Seat; playerId: string }
+  | { type: 'forfeit'; seat: Seat }
 
 export interface GameTransport {
   dispatch: (action: GameAction) => RoomState | null
@@ -154,7 +157,9 @@ export interface GameTransport {
   onState: (handler: (state: RoomState) => void) => (() => void) | void
   onChat?: (handler: (msg: ChatMessage) => void) => (() => void) | void
   onPing?: (handler: (ms: number | null) => void) => (() => void) | void
+  onPings?: (handler: (pings: Record<number, number>) => void) => (() => void) | void
   onDisconnect: (handler: () => void) => void
+  leave?: (seat?: Seat, reason?: string) => void
   close: () => void
 }
 
@@ -170,6 +175,9 @@ export interface Session {
   spectatorId?: string
   isHost?: boolean
   custom?: boolean
+  origin?: 'custom' | 'quick' | 'bot' | 'spectate'
+  // True when an online session is backed by a Supabase room even if a P2P quick transport attaches.
+  cloudRoom?: boolean
   chat?: ChatMessage[]
   baseRevision?: number
   transport?: GameTransport

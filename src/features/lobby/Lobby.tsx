@@ -13,10 +13,9 @@ import {
   saveRoom,
   subscribeGlobalPresence,
   subscribeRoom,
-  supabaseEnabled,
   type GlobalPresenceCounts,
 } from '../../lib/network/supabase'
-import { fetchFriends, type FriendSnapshot, type FriendStatus } from '../../lib/friends'
+import { fetchFriends, type FriendSnapshot, type FriendStatus, type RoomInvite } from '../../lib/friends'
 import {
   CLOUD_QUICK_P2P_TIMEOUT_MS,
   createCloudQuickP2PHost,
@@ -27,7 +26,14 @@ import {
   joinP2PQuick,
   PEER_ID_UNAVAILABLE,
 } from '../../lib/network/p2p'
-import { cloudMode, transportLabel } from '../../lib/network/transport'
+import {
+  CLOUD_STAKE_ROOM_ERROR,
+  isCloudAuthEnabled,
+  isExperimentalP2pActive,
+  isExperimentalP2pEnabled,
+  setExperimentalP2pEnabled,
+  transportLabel,
+} from '../../lib/transport'
 import { saveProfile } from '../../lib/profile/auth'
 import { isSfxEnabled, setSfxEnabled, sfx } from '../../lib/sfx'
 import type { GameAction, GameMode, GameTransport, PlayerCount, Profile, RoomState, Seat, Session } from '../../types/game'
@@ -45,8 +51,9 @@ type Props = {
   profile: Profile | null
   onProfileChange: (profile: Profile | null) => void
   onStart: (session: Session, room: RoomState) => void
-  pendingJoinCode?: string | null
+  pendingInvite?: RoomInvite | null
   onPendingJoinConsumed?: () => void
+  initialView?: 'home' | 'custom'
   onStatusChange?: (status: 'lobby' | 'searching') => void
   friendPresence?: Record<string, FriendStatus>
 }
@@ -57,7 +64,6 @@ type CustomTab = 'create' | 'join'
 const savedMode = (): GameMode => (localStorage.getItem('portau.gamemode') === 'blind_hand' ? 'blind_hand' : 'standard')
 const savedTurnLimit = (): number => (localStorage.getItem('portau.turnTimer') === 'false' ? 0 : 45)
 const roomId = (code: string) => `portau-room-${code}`
-const quickId = (mode: GameMode) => `portau-qm-${mode}`
 const ROOM_NOT_FOUND = 'Room not found or already started'
 const NOT_ENOUGH_CHIPS = "Not enough chips for this room's stake"
 const COUNT_OPTIONS: { count: PlayerCount; label: string; title: string }[] = [
@@ -66,7 +72,7 @@ const COUNT_OPTIONS: { count: PlayerCount; label: string; title: string }[] = [
   { count: 4, label: '4P SQUAD', title: 'Four-player free-for-all' },
 ]
 type WagerKind = 'bot' | 'custom' | 'quick'
-type InviteRoom = { code: string; gameMode: GameMode; playerCount: number; bet: number }
+type InviteRoom = { code: string; gameMode: GameMode; playerCount: number; bet: number; transport: 'p2p' | 'cloud' }
 const EMPTY_FRIENDS: FriendSnapshot = { friends: [], incoming: [], outgoing: 0 }
 
 function FriendsIcon() {
@@ -79,8 +85,8 @@ function FriendsIcon() {
   )
 }
 
-export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPendingJoinConsumed, onStatusChange, friendPresence = {} }: Props) {
-  const [screen, setScreen] = useState<Screen>('modes')
+export function Lobby({ profile, onProfileChange, onStart, pendingInvite, onPendingJoinConsumed, initialView = 'home', onStatusChange, friendPresence = {} }: Props) {
+  const [screen, setScreen] = useState<Screen>(() => (initialView === 'custom' ? 'custom' : 'modes'))
   const [customTab, setCustomTab] = useState<CustomTab>('create')
   const [gameMode, setGameMode] = useState<GameMode>(savedMode)
   const [playerCount, setPlayerCount] = useState<PlayerCount>(2)
@@ -108,6 +114,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const [presenceCounts, setPresenceCounts] = useState<GlobalPresenceCounts | null>(null)
   const [presenceFailed, setPresenceFailed] = useState(false)
   const [fallbackSearching, setFallbackSearching] = useState<number | null>(null)
+  const [experimentalP2p, setExperimentalP2p] = useState(() => isExperimentalP2pActive())
+
+  const p2pGameplay = !isCloudAuthEnabled || experimentalP2p
+  const quickId = (mode: GameMode) => `${experimentalP2p ? 'portau-qm-exp' : 'portau-qm'}-${mode}`
 
   const unsubscribe = useRef<(() => void) | null>(null)
   const queueId = useRef<string | null>(null)
@@ -193,6 +203,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       p2pRef.current = transport
       onStart({
         ...session,
+        origin: session.origin ?? 'quick',
         transport: transport ?? undefined,
         chat: transport?.recentChat ?? session.chat ?? paired.chat,
       }, paired)
@@ -206,7 +217,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       if (incoming.players.some((player, seat) => seat > 0 && player.name) && incoming.status === 'playing') {
         started.current = true
         clearQueue()
-        onStart({ code: incoming.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true, transport }, incoming)
+        onStart({ code: incoming.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true, origin: 'quick', transport }, incoming)
       }
     })
   }
@@ -223,18 +234,26 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     setScreen('waiting')
   }
 
+  const setExperimentalP2pPref = (value: boolean) => {
+    if (!isCloudAuthEnabled) return
+    setExperimentalP2pEnabled(value)
+    setExperimentalP2p(value)
+  }
+
   const startLocal = (amount: number, count: PlayerCount = 2) => {
+    const stake = experimentalP2p ? 0 : Math.max(0, Math.floor(amount) || 0)
     const roomCode = makeCode()
     const names = Array.from({ length: count }, (_, seat) => (seat === 0 ? playerName : 'CEPHALON HONRA'))
-    const stacks = Array.from({ length: count }, (_, seat) => (seat === 0 ? chips : Math.max(STARTING_CHIPS, amount)))
-    const fresh = createRoom(roomCode, names, gameMode, stacks, false, amount, count, savedTurnLimit())
+    const stacks = Array.from({ length: count }, (_, seat) => (seat === 0 ? chips : Math.max(STARTING_CHIPS, stake)))
+    const fresh = createRoom(roomCode, names, gameMode, stacks, false, stake, count, savedTurnLimit())
     fresh.players[0] = { ...fresh.players[0], ...identity, isBot: false }
     for (let seat = 1; seat < count; seat++) fresh.players[seat].isBot = true
     setError('')
-    onStart({ code: roomCode, seat: 0, mode: 'local', name: playerName, playerId, role: 'player' }, fresh)
+    onStart({ code: roomCode, seat: 0, mode: 'local', name: playerName, playerId, role: 'player', origin: 'bot' }, fresh)
   }
 
-  const createCustom = async (amount: number) => {
+  const createCustom = async (requestedAmount: number) => {
+    const amount = experimentalP2p ? 0 : requestedAmount
     setBusy(true)
     setError('')
     try {
@@ -243,8 +262,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       const stacks = [chips, ...Array.from({ length: playerCount - 1 }, () => Math.max(STARTING_CHIPS, amount))]
       const fresh = createRoom(roomCode, names, gameMode, stacks, false, amount, playerCount, savedTurnLimit())
       fresh.players[0] = { ...fresh.players[0], ...identity }
-      const session: Session = { code: roomCode, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true, custom: true }
-      if (cloudMode) {
+      const session: Session = { code: roomCode, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true, origin: 'custom', custom: true }
+      if (!p2pGameplay) {
         await insertRoom(fresh, false)
         enterWaiting(session, fresh)
       } else {
@@ -258,11 +277,18 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     }
   }
 
-  const joinExisting = async (rawCode: string, preferredBet?: number, asSpectator = false, allowFinishedSpectator = false): Promise<{ session: Session; room: RoomState }> => {
+  const joinExisting = async (
+    rawCode: string,
+    preferredBet?: number,
+    asSpectator = false,
+    allowFinishedSpectator = false,
+    origin: 'custom' | 'spectate' = 'custom',
+  ): Promise<{ session: Session; room: RoomState }> => {
     const target = rawCode.trim().toUpperCase()
     if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
     const remote = await fetchRoom(target)
     if (!remote) throw new Error(ROOM_NOT_FOUND)
+    if (experimentalP2p && (remote.bet ?? 0) > 0) throw new Error(CLOUD_STAKE_ROOM_ERROR)
     // A finished room is only open to explicit spectators; regular joins still fail as before.
     if (remote.status === 'finished' && !asSpectator && !allowFinishedSpectator) throw new Error(ROOM_NOT_FOUND)
     if (remote.status !== 'waiting' && remote.status !== 'playing' && remote.status !== 'finished') throw new Error(ROOM_NOT_FOUND)
@@ -279,18 +305,67 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       if (joined === remote) throw new Error(ROOM_NOT_FOUND)
       if (!(await saveRoom(joined, remote.revision))) throw new Error('Room changed while joining. Try again.')
       return {
-        session: { code: target, seat: 0, mode: 'online', name: playerName, playerId, role: 'spectator', spectatorId: playerId, baseRevision: joined.revision, custom: true },
+        session: {
+          code: target,
+          seat: 0,
+          mode: 'online',
+          name: playerName,
+          playerId,
+          role: 'spectator',
+          spectatorId: playerId,
+          baseRevision: joined.revision,
+          origin: asSpectator ? 'spectate' : origin,
+          custom: origin === 'custom',
+        },
         room: joined,
       }
     }
-    const agreed = reconcileBetMulti([...remote.players.filter((p) => p.name), { chips }], preferredBet ?? remote.bet)
+    const prefBet = experimentalP2p ? 0 : preferredBet ?? remote.bet
+    const agreed = reconcileBetMulti([...remote.players.filter((p) => p.name), { chips }], prefBet)
     const joined = applyAction(remote, { type: 'joinP2P', seat: freeSeat, ...identity, chips, bet: agreed })
     if (joined === remote) throw new Error(ROOM_NOT_FOUND)
     if (!(await saveRoom(joined, remote.revision))) throw new Error('Room changed while joining. Try again.')
     return {
-      session: { code: target, seat: freeSeat, mode: 'online', name: playerName, playerId, role: 'player', baseRevision: joined.revision, custom: true },
+      session: {
+        code: target,
+        seat: freeSeat,
+        mode: 'online',
+        name: playerName,
+        playerId,
+        role: 'player',
+        baseRevision: joined.revision,
+        origin,
+        custom: origin === 'custom',
+      },
       room: joined,
     }
+  }
+
+  const joinP2PRoom = async (
+    target: string,
+    asSpectator: boolean,
+    origin: 'custom' | 'spectate',
+    forceZeroBet = false,
+  ): Promise<{ session: Session; room: RoomState }> => {
+    const { transport, state, role, seat, spectatorId, chat } = await joinP2P(
+      roomId(target),
+      { ...identity, preferredBet: forceZeroBet || experimentalP2p ? 0 : undefined },
+      { asSpectator, natHint: forceZeroBet || experimentalP2p },
+    )
+    const joinedSession: Session = {
+      code: target,
+      seat: seat ?? 0,
+      mode: 'online',
+      name: playerName,
+      playerId,
+      role,
+      spectatorId,
+      chat,
+      transport,
+      origin: asSpectator || role === 'spectator' ? 'spectate' : origin,
+      custom: origin === 'custom',
+    }
+    return { session: joinedSession, room: state }
   }
 
   const joinCustom = async (asSpectator = false) => {
@@ -299,37 +374,28 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     try {
       const target = code.trim().toUpperCase()
       if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
-      if (cloudMode) {
-        const joined = await joinExisting(target, undefined, asSpectator)
+      if (p2pGameplay) {
+        if (experimentalP2p) {
+          const cloudRoom = await fetchRoom(target).catch(() => null)
+          if (cloudRoom && (cloudRoom.bet ?? 0) > 0) throw new Error(CLOUD_STAKE_ROOM_ERROR)
+        }
+        const joined = await joinP2PRoom(target, asSpectator, asSpectator ? 'spectate' : 'custom')
         if (joined.room.status !== 'waiting') {
           started.current = true
-          onStart({ ...joined.session, chat: joined.room.chat }, joined.room)
+          p2pRef.current = joined.session.transport ?? null
+          onStart(joined.session, joined.room)
           return
         }
-        enterWaiting(joined.session, joined.room)
+        enterWaiting(joined.session, joined.room, joined.session.transport)
         return
       }
-      const { transport, state, role, seat, spectatorId, chat } = await joinP2P(roomId(target), identity, { asSpectator })
-      const joinedSession: Session = {
-        code: target,
-        seat: seat ?? 0,
-        mode: 'online',
-        name: playerName,
-        playerId,
-        role,
-        spectatorId,
-        chat,
-        transport,
-        custom: true,
-      }
-      // Spectating a match already in progress (or finished) goes straight to the table.
-      if (state.status !== 'waiting') {
+      const joined = await joinExisting(target, undefined, asSpectator, false, asSpectator ? 'spectate' : 'custom')
+      if (joined.room.status !== 'waiting') {
         started.current = true
-        p2pRef.current = transport
-        onStart(joinedSession, state)
+        onStart({ ...joined.session, chat: joined.room.chat }, joined.room)
         return
       }
-      enterWaiting(joinedSession, state, transport)
+      enterWaiting(joined.session, joined.room)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not join the room')
     } finally {
@@ -340,12 +406,13 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const launch = async (build: (base: RoomState) => RoomState) => {
     const initial = roomRef.current
     if (!initial) return
+    const usesP2p = Boolean(p2pRef.current)
     let base = initial
     let next = build(base)
     if (next === base) throw new Error('Waiting for all players to ready up')
     started.current = true
     try {
-      if (cloudMode) {
+      if (!usesP2p) {
         // Re-read before writing so a player or spectator who just joined is kept and the revision matches.
         let saved = false
         for (let attempt = 0; attempt < 3 && !saved; attempt++) {
@@ -371,7 +438,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     unsubscribe.current = null
     const otherHumans = next.players.some((player, seat) => seat > 0 && player.name && !player.isBot)
     const hasPeers = otherHumans || (next.spectators?.length ?? 0) > 0
-    if (cloudMode) {
+    if (!usesP2p) {
       if (!hasPeers) void deleteRoom(next.code).catch(() => {})
     } else if (hasPeers) {
       p2pRef.current?.setState?.(next)
@@ -382,12 +449,12 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     if (hasPeers) {
       const session = mySessionRef.current
       onStart({
-        ...(session ?? { code: next.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player' }),
+        ...(session ?? { code: next.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', origin: 'custom' as const }),
         transport: p2pRef.current ?? undefined,
         chat: p2pRef.current?.recentChat ?? (chatRef.current?.length ? chatRef.current : session?.chat ?? next.chat),
       }, next)
     } else {
-      onStart({ code: next.code, seat: 0, mode: 'local', name: playerName, playerId, role: 'player', custom: true }, next)
+      onStart({ code: next.code, seat: 0, mode: 'local', name: playerName, playerId, role: 'player', origin: 'custom', custom: true }, next)
     }
   }
 
@@ -495,7 +562,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         if (!saved) throw new Error(ROOM_NOT_FOUND)
         const next: RoomState = { ...updated, revision: remote.revision + 1 }
         return {
-          session: { code: updated.code, seat: freeSeat as Seat, mode: 'online', name: playerName, playerId, role: 'player', baseRevision: next.revision },
+          session: { code: updated.code, seat: freeSeat as Seat, mode: 'online', name: playerName, playerId, role: 'player', baseRevision: next.revision, origin: 'quick', cloudRoom: true },
           room: next,
         }
       } catch (err) {
@@ -506,7 +573,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     throw lastError
   }
 
-  const startQuick = async (amount: number) => {
+  const startQuick = async (requestedAmount: number) => {
+    const amount = experimentalP2p ? 0 : requestedAmount
     setBusy(true)
     setError('')
     setElapsed(0)
@@ -521,8 +589,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     roomRef.current = null
     setScreen('searching')
     try {
-      if (cloudMode) {
-        if (!supabaseEnabled) return
+      if (!p2pGameplay) {
+        if (!isCloudAuthEnabled) return
         const existing = await findPublicRoom(gameMode)
         if (existing && !started.current) {
           try {
@@ -577,11 +645,11 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       } catch (err) {
         if (!(err instanceof Error) || err.message !== PEER_ID_UNAVAILABLE) throw err
         // Shared ID taken: become the joiner instead of reporting a failed search.
-        const { transport, state } = await joinP2PQuick(id, { ...identity, preferredBet: amount })
+        const { transport, state } = await joinP2PQuick(id, { ...identity, preferredBet: amount }, 8000, experimentalP2p)
         if (started.current) return
         started.current = true
         p2pRef.current = transport
-        onStart({ code: state.code, seat: 1, mode: 'online', name: playerName, playerId, role: 'player', transport }, state)
+        onStart({ code: state.code, seat: 1, mode: 'online', name: playerName, playerId, role: 'player', origin: 'quick', transport }, state)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start matchmaking')
@@ -596,7 +664,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     started.current = true
     unsubscribe.current?.()
     unsubscribe.current = null
-    if (cloudMode) {
+    if (!p2pGameplay) {
       try {
         if (queueId.current) await deleteQueueEntry(queueId.current)
         else await removeFromQueue(queueProfileId)
@@ -621,7 +689,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     unsubscribe.current?.()
     unsubscribe.current = null
     const current = roomRef.current
-    if (cloudMode && current) {
+    if (p2pRef.current) {
+      p2pRef.current.close()
+      p2pRef.current = null
+    } else if (current) {
       try {
         if (mySessionRef.current?.role === 'spectator' && mySessionRef.current.spectatorId) {
           await saveRoom(applyAction(current, { type: 'leaveSpectator', id: mySessionRef.current.spectatorId }))
@@ -630,9 +701,6 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         }
       } catch { /* ignore cleanup failure */ }
       void deleteStalePublicRooms()
-    } else {
-      p2pRef.current?.close()
-      p2pRef.current = null
     }
     mySessionRef.current = null
     setMySession(null)
@@ -644,10 +712,11 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
 
   const fallbackToBot = async () => {
     await cancelSearch()
-    startLocal(bet)
+    startLocal(experimentalP2p ? 0 : bet)
   }
 
-  const confirmWager = (amount: number) => {
+  const confirmWager = (requestedAmount: number) => {
+    const amount = experimentalP2p ? 0 : requestedAmount
     setBet(amount)
     setWager(null)
     if (wager === 'bot') startLocal(amount)
@@ -678,8 +747,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       started.current = true
       unsubscribe.current?.()
       unsubscribe.current = null
-      if (!cloudMode) {
-        p2pRef.current?.close()
+      if (p2pRef.current) {
+        p2pRef.current.close()
         p2pRef.current = null
       }
       mySessionRef.current = null
@@ -719,12 +788,12 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
       onIncoming(roomRef.current)
       return
     }
-    const stop = cloudMode
-      ? subscribeRoom(mySession.code, onIncoming)
-      : p2pRef.current?.onState(onIncoming) ?? null
+    const stop = p2pRef.current
+      ? p2pRef.current.onState(onIncoming) ?? null
+      : subscribeRoom(mySession.code, onIncoming)
     unsubscribe.current = stop
     // Cloud fallback: poll the room in case a Realtime UPDATE is missed or delayed.
-    const poll = cloudMode
+    const poll = !p2pRef.current
       ? window.setInterval(() => {
           if (started.current) return
           void fetchRoom(mySession.code).then((fresh) => {
@@ -750,8 +819,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
 
   // Cloud quick-match host: watch our own public room so a missed Realtime UPDATE cannot strand us searching.
   useEffect(() => {
-    if (!cloudMode || screen !== 'searching' || !room) return
-    const session: Session = { code: room.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true }
+    if (!isCloudAuthEnabled || experimentalP2p || screen !== 'searching' || !room) return
+    const session: Session = { code: room.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true, origin: 'quick', cloudRoom: true }
     let stop: (() => void) | undefined
     let pollId: number | undefined
     let findId: number | undefined
@@ -804,7 +873,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
 
   // Cloud quick-match joiner fallback when no host room was available at launch.
   useEffect(() => {
-    if (!cloudMode || screen !== 'searching' || room) return
+    if (!isCloudAuthEnabled || experimentalP2p || screen !== 'searching' || room) return
     let cancelled = false
     const poll = async () => {
       if (started.current || cancelled) return
@@ -826,7 +895,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
 
   // Global presence for the quick-match online/searching counts (Cloud mode).
   useEffect(() => {
-    if (!cloudMode || !supabaseEnabled) return
+    if (!isCloudAuthEnabled) return
     let cancelled = false
     setPresenceCounts(null)
     setPresenceFailed(false)
@@ -844,7 +913,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   }, [playerId, playerName, screen, gameMode])
 
   useEffect(() => {
-    if (!cloudMode || !presenceFailed) return
+    if (!isCloudAuthEnabled || !presenceFailed) return
     let cancelled = false
     const load = () => {
       void countRecentQueue(60)
@@ -872,7 +941,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         .catch(() => {})
     }
     load()
-    const timer = window.setInterval(load, cloudMode ? 10000 : 3000)
+    const timer = window.setInterval(load, isCloudAuthEnabled ? 10000 : 3000)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [profile?.id, profile?.username, profile?.isGuest])
 
@@ -893,14 +962,25 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     onStatusChange?.(screen === 'searching' ? 'searching' : 'lobby')
   }, [screen, onStatusChange])
 
-  // Accepting a room invite from another player joins that room automatically.
+  // Accepting a room invite from another player routes by the inviter's transport.
   useEffect(() => {
-    if (!pendingJoinCode) return
-    const target = pendingJoinCode
-    if (!cloudMode) {
-      onPendingJoinConsumed?.()
+    if (!pendingInvite) return
+    const invite = pendingInvite
+    const target = invite.code.trim().toUpperCase()
+    const joinViaP2P = invite.transport === 'p2p' && invite.bet === 0
+    const consume = () => { onPendingJoinConsumed?.() }
+    if (!joinViaP2P && !isCloudAuthEnabled) {
+      consume()
       setError('Room invites work across devices in CLOUD ONLINE mode')
       setScreen('modes')
+      return
+    }
+    if (!joinViaP2P && experimentalP2p && invite.bet > 0) {
+      consume()
+      setCode(target)
+      setCustomTab('join')
+      setScreen('custom')
+      setError(CLOUD_STAKE_ROOM_ERROR)
       return
     }
     let cancelled = false
@@ -909,14 +989,19 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     const joinInvite = async () => {
       try {
         // Join as a player when a seat is free; fall back to spectating full, running, or finished rooms.
-        const joined = await joinExisting(target, undefined, false, true)
+        const joined = joinViaP2P
+          ? await joinP2PRoom(target, false, 'custom', true)
+          : await joinExisting(target, undefined, false, true, 'custom')
         if (cancelled) return
+        const isJoiningSpectator = joined.session.role === 'spectator'
+        const session: Session = { ...joined.session, origin: isJoiningSpectator ? 'spectate' : 'custom', custom: !isJoiningSpectator }
         if (joined.room.status !== 'waiting') {
           started.current = true
-          onStart({ ...joined.session, chat: joined.room.chat }, joined.room)
+          p2pRef.current = session.transport ?? null
+          onStart({ ...session, chat: session.chat ?? joined.room.chat }, joined.room)
           return
         }
-        enterWaiting(joined.session, joined.room)
+        enterWaiting(session, joined.room, session.transport)
       } catch (err) {
         if (cancelled) return
         setCode(target)
@@ -924,13 +1009,13 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         setScreen('custom')
         setError(err instanceof Error ? err.message : ROOM_NOT_FOUND)
       } finally {
-        onPendingJoinConsumed?.()
+        consume()
         if (!cancelled) setBusy(false)
       }
     }
     void joinInvite()
     return () => { cancelled = true }
-  }, [pendingJoinCode])
+  }, [pendingInvite])
 
   const refreshFriends = () => {
     if (!profile) return
@@ -943,7 +1028,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     unsubscribe.current?.()
     if (!started.current) p2pRef.current?.close()
     if (queueId.current) void deleteQueueEntry(queueId.current)
-    if (cloudMode) void deleteStalePublicRooms()
+    if (isCloudAuthEnabled && !isExperimentalP2pEnabled()) void deleteStalePublicRooms()
   }, [])
 
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
@@ -965,9 +1050,15 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const botFillLabel = hasEmptySeats && otherJoinedHumans ? 'FILL EMPTY SEATS WITH CEPHALON HONRA' : 'START WITH BOTS'
   const pendingFriendCount = friendSnapshot.incoming.length
   const inviteRoom: InviteRoom | undefined = screen === 'waiting' && room
-    ? { code: room.code, gameMode: room.gameMode, playerCount: room.playerCount ?? room.players.length, bet: room.bet ?? 0 }
+    ? {
+        code: room.code,
+        gameMode: room.gameMode,
+        playerCount: room.playerCount ?? room.players.length,
+        bet: room.bet ?? 0,
+        transport: experimentalP2p ? 'p2p' : 'cloud',
+      }
     : undefined
-  const searchingPresence = cloudMode
+  const searchingPresence = isCloudAuthEnabled
     ? `ONLINE: ${presenceFailed ? '—' : presenceCounts?.online ?? '—'} · SEARCHING: ${presenceFailed ? fallbackSearching ?? '—' : presenceCounts?.searching ?? '—'}`
     : 'P2P MODE · 1 SEARCHING (YOU)'
 
@@ -988,7 +1079,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
             <h1 className="lobby-title font-chakra text-4xl font-bold tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-cyan-500 drop-shadow-[0_0_18px_#00d8ff66] sm:text-5xl">
               PORTAU
             </h1>
-            <p className={`transport-badge ${cloudMode ? '' : 'is-p2p'}`}>{transportLabel}</p>
+            <p className={`transport-badge ${p2pGameplay ? 'is-p2p' : ''}`}>{transportLabel()}</p>
+            {experimentalP2p && <span className="experimental-p2p-badge">EXPERIMENTAL P2P · 0 STAKE</span>}
           </div>
           <div className="lobby-account">
             {profile && (
@@ -1062,7 +1154,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
               <span className="lobby-card-index">03</span>
               <span className="lobby-card-title">ONLINE QUICK MATCH</span>
               <span className="lobby-card-copy">
-                {cloudMode ? 'Paired automatically with the next waiting Tenno.' : 'Peer-to-peer matchmaking. No setup needed.'}
+                {p2pGameplay ? 'Peer-to-peer matchmaking. No setup needed.' : 'Paired automatically with the next waiting Tenno.'}
               </span>
               <span className="action-button mt-3 w-full">FIND ONLINE MATCH</span>
             </button>
@@ -1239,8 +1331,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         {screen === 'searching' && (
           <div className="lobby-compact-section mt-6">
             <div className="search-radar" aria-hidden="true"><span /><span /><span /></div>
-            <p className="mt-6 font-chakra text-lg tracking-[0.25em] text-cyan-200">SEARCHING FOR OPPONENT...</p>
-            <p className="font-rajdhani text-xs tracking-widest text-white/45">{elapsed}s · MODE: {modeLabel} · STAKE: ◇ {bet.toLocaleString()} · {transportLabel}</p>
+            <p className="mt-6 font-chakra text-lg tracking-[0.25em] text-cyan-200">
+              {experimentalP2p ? 'EXPERIMENTAL P2P SEARCH · 0 STAKE' : 'SEARCHING FOR OPPONENT...'}
+            </p>
+            <p className="font-rajdhani text-xs tracking-widest text-white/45">{elapsed}s · MODE: {modeLabel} · STAKE: ◇ {bet.toLocaleString()} · {transportLabel()}</p>
             <p className="search-presence font-rajdhani text-[11px] font-bold tracking-[0.16em] text-cyan-200/85">{searchingPresence}</p>
             {error && <p className="mt-4 font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
             {error && (
@@ -1269,6 +1363,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
         <StakeModal
           chips={chips}
           confirmLabel={wager === 'bot' ? 'START MATCH' : wager === 'custom' ? 'CREATE ROOM' : 'SEARCH MATCH'}
+          lockZero={experimentalP2p}
           onClose={() => setWager(null)}
           onConfirm={confirmWager}
         />
@@ -1331,13 +1426,15 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
           onSfxEnabledChange={setSoundPref}
           chatToastsEnabled={chatToasts}
           onChatToastsEnabledChange={setChatToastsPref}
+          experimentalP2pEnabled={experimentalP2p}
+          onExperimentalP2pChange={setExperimentalP2pPref}
           onOpenProfile={profile ? () => { setShowSettings(false); setShowProfile(true) } : undefined}
           onClose={() => setShowSettings(false)}
           onLeave={() => { setShowSettings(false); if (screen === 'waiting') void leaveWaiting() }}
           profile={profile}
           onProfileChange={(next) => onProfileChange(next)}
           onLogout={() => onProfileChange(null)}
-          transportLabel={transportLabel}
+          transportLabel={transportLabel()}
         />
       )}
     </main>

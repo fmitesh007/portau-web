@@ -33,6 +33,7 @@ export type RoomInvite = {
   type: 'room-invite'
   fromName: string
   code: string
+  transport: 'p2p' | 'cloud'
   gameMode: GameMode
   playerCount: number
   bet: number
@@ -353,6 +354,7 @@ export function subscribeRoomInvites(profileId: string, onInvite: (invite: RoomI
         type: 'room-invite',
         fromName: invite.fromName,
         code: invite.code.toUpperCase(),
+        transport: invite.transport === 'p2p' ? 'p2p' : 'cloud',
         gameMode: invite.gameMode === 'blind_hand' ? 'blind_hand' : 'standard',
         playerCount: Number(invite.playerCount) || 2,
         bet: Math.max(0, Math.floor(Number(invite.bet) || 0)),

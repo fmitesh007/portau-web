@@ -280,6 +280,23 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     return canCover && allVoted ? resetMatch(next) : next
   }
 
+  if (action.type === 'forfeit') {
+    if (state.status !== 'playing' || !state.players[action.seat]) return state
+    const next = clone(state)
+    next.status = 'finished'
+    next.forfeitedBy = action.seat
+    const remaining = seats.filter((seat) => seat !== action.seat)
+    const top = Math.max(...remaining.map((seat) => state.scores[seat] ?? 0))
+    const winners = remaining.filter((seat) => (state.scores[seat] ?? 0) === top)
+    // A leaver forfeits the pot: pick the top remaining seat as winner so stake is settled.
+    next.winner = winners[0] ?? null
+    next.winningSeats = next.winner === null ? undefined : [next.winner]
+    next.rematchVotes = {}
+    next.revision++
+    settleMatch(next)
+    return next
+  }
+
   if (action.type === 'joinSpectator') {
     const spectator = action.spectator
     if (!spectator?.id || (state.spectators ?? []).some((item) => item.id === spectator.id)) return state

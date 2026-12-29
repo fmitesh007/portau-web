@@ -12,7 +12,7 @@ import { FullscreenButton } from '../../components/ui/FullscreenButton'
 import { ProfileModal } from '../../components/modals/ProfileModal'
 import { SettingsModal } from '../../components/modals/SettingsModal'
 import { TableEnvironment } from '../../components/ui/TableEnvironment'
-import { measureRoomPing } from '../../lib/network/supabase'
+import { measureRoomPing, sendRoomPingReport, subscribeRoomPings } from '../../lib/network/supabase'
 import { FriendsModal } from '../../components/modals/FriendsModal'
 import {
   addLocalFriend,
@@ -29,6 +29,7 @@ import {
   type IncomingRequest,
 } from '../../lib/friends'
 import { isSfxEnabled, setSfxEnabled, sfx } from '../../lib/sfx'
+import { isCloudAuthEnabled, isExperimentalP2pActive, setExperimentalP2pEnabled } from '../../lib/transport'
 
 type Props = {
   state: RoomView
@@ -45,6 +46,7 @@ type Props = {
   onLogout?: () => void
   isOnline?: boolean
   isCustom?: boolean
+  isCloudRoom?: boolean
   transportLabel?: string
   disconnected?: boolean
   // Local, P2P host, or the Cloud current player may fire the turn timeout.
@@ -76,6 +78,16 @@ function ChatBubbleIcon() {
   return (
     <svg viewBox="0 0 24 24" className="hud-icon-svg" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-8.2L7 21v-3.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5Z" />
+    </svg>
+  )
+}
+
+function ExitIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="hud-icon-svg" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10" />
+      <path d="M9 12h11" />
+      <path d="m16 8 4 4-4 4" />
     </svg>
   )
 }
@@ -509,7 +521,7 @@ function RosterList({ state, profile, cloudMode, friendSnapshot, friendBusyKey, 
   )
 }
 
-export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, isCustom = false, transportLabel, disconnected, timeoutAuthority = false, friendPresence = {} }: Props) {
+export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, isCustom = false, isCloudRoom = false, transportLabel, disconnected, timeoutAuthority = false, friendPresence = {} }: Props) {
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null)
   const [discardOver, setDiscardOver] = useState(false)
   const [showStore, setShowStore] = useState(false)
@@ -517,6 +529,9 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [showProfile, setShowProfile] = useState(false)
   const [showFriends, setShowFriends] = useState(false)
   const [pingMs, setPingMs] = useState<number | null>(null)
+  const [roomPings, setRoomPings] = useState<Record<number, number>>({})
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false)
+  const exitWrapRef = useRef<HTMLDivElement>(null)
   const [adState, setAdState] = useState<AdState>({ claims: 0, cooldownUntil: 0 })
   const [chipGain, setChipGain] = useState<ChipGain | null>(null)
   const [chipPulse, setChipPulse] = useState(false)
@@ -529,6 +544,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [turnTimer, setTurnTimer] = useState(() => localStorage.getItem('portau.turnTimer') !== 'false')
   const [soundOn, setSoundOn] = useState(() => isSfxEnabled())
   const [chatToasts, setChatToasts] = useState(() => localStorage.getItem('portau.chatToasts') !== 'false')
+  const [experimentalP2p, setExperimentalP2p] = useState(() => isExperimentalP2pActive())
   const [friendSnapshot, setFriendSnapshot] = useState<FriendSnapshot>(EMPTY_FRIENDS)
   const [friendBusyKey, setFriendBusyKey] = useState<string | null>(null)
   const [friendError, setFriendError] = useState('')
@@ -795,8 +811,14 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     return () => window.clearTimeout(timer)
   }, [timeoutAuthority, isSpectator, state.status, turnLimit, secondsLeft, state.turn, turnStarted, effectiveStart, onAction])
 
-  // Latency probes: skipped in local bot games, P2P ping/pong, or Cloud round-trip probes.
+  // Latency probes: skipped in local bot games, P2P ping/pong relay, or Cloud room reports.
   const pingMode: 'local' | 'p2p' | 'cloud' = !isOnline ? 'local' : chatTransport ? 'p2p' : 'cloud'
+  useEffect(() => {
+    setRoomPings({})
+    if (pingMode !== 'p2p' || !chatTransport?.onPings) return
+    return chatTransport.onPings((pings) => setRoomPings({ ...pings }))
+  }, [pingMode, chatTransport, state.code])
+
   useEffect(() => {
     setPingMs(null)
     if (pingMode === 'local') return
@@ -805,31 +827,64 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
       return chatTransport.onPing((ms) => setPingMs(ms))
     }
     let cancelled = false
+    const stop = subscribeRoomPings(state.code, (report) => {
+      if (cancelled) return
+      setRoomPings((prev) => (prev[report.seat] === report.ms ? prev : { ...prev, [report.seat]: report.ms }))
+    })
+    if (isSpectator) {
+      return () => { cancelled = true; stop() }
+    }
     const probe = () => {
       void measureRoomPing(state.code)
-        .then((ms) => { if (!cancelled) setPingMs(ms) })
+        .then((ms) => {
+          if (cancelled || ms === null) return
+          setPingMs(ms)
+          sendRoomPingReport(state.code, { seat, profileId: profile?.id ?? playerId, ms })
+        })
         .catch(() => { if (!cancelled) setPingMs(null) })
     }
     probe()
-    const timer = window.setInterval(probe, 5000)
-    return () => { cancelled = true; window.clearInterval(timer) }
-  }, [pingMode, chatTransport, state.code])
+    const timer = window.setInterval(probe, 4000)
+    return () => { cancelled = true; stop(); window.clearInterval(timer) }
+  }, [pingMode, chatTransport, state.code, isSpectator, seat, playerId, profile?.id])
 
-  const cloudMode = Boolean(isOnline && !chatTransport)
-  const selfPing: PingDisplay | null = pingMode === 'local'
+  const cloudMode = isCloudAuthEnabled
+  const ownReported = pingMode === 'p2p' ? roomPings[seat] : undefined
+  const selfPing: PingDisplay | null = pingMode === 'local' || state.players[seat]?.isBot
     ? null
     : disconnected
       ? { text: '--ms', tone: 'bad', label: 'disconnected' }
-      : pingMs === null
-        ? { text: '--ms', tone: 'idle', label: 'no response yet' }
-        : latencyPing(pingMs)
+      : typeof ownReported === 'number'
+        ? latencyPing(ownReported)
+        : pingMs === null
+          ? { text: '--ms', tone: 'idle', label: 'no response yet' }
+          : latencyPing(pingMs)
   const pingForSeat = (targetSeat: Seat): PingDisplay | null => {
     if (pingMode === 'local') return null
+    if (state.players[targetSeat]?.isBot) return null
     if (!isSpectator && targetSeat === seat) return selfPing
-    const reported = state.playerPings?.[targetSeat]
+    const reported = roomPings[targetSeat] ?? state.playerPings?.[targetSeat]
     if (typeof reported === 'number' && Number.isFinite(reported)) return latencyPing(reported)
     return { text: '--ms', tone: disconnected ? 'bad' : 'idle', label: disconnected ? 'disconnected' : 'not reported yet' }
   }
+
+  const exitNeedsConfirm = Boolean(!isSpectator && isOnline && state.status === 'playing')
+  useEffect(() => {
+    if (!exitConfirmOpen) return
+    const onDown = (event: PointerEvent) => {
+      if (!exitWrapRef.current?.contains(event.target as Node)) setExitConfirmOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setExitConfirmOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [exitConfirmOpen])
+  useEffect(() => {
+    if (!exitNeedsConfirm || disconnected) setExitConfirmOpen(false)
+  }, [exitNeedsConfirm, disconnected])
 
   useEffect(() => {
     if (state.status === 'finished') setSelectedSeat(null)
@@ -998,6 +1053,12 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     localStorage.setItem('portau.chatToasts', String(value))
   }
 
+  const setExperimentalP2pPref = (value: boolean) => {
+    if (!isCloudAuthEnabled) return
+    setExperimentalP2pEnabled(value)
+    setExperimentalP2p(value)
+  }
+
   const startPointerDrag = (event: ReactPointerEvent<HTMLDivElement>, cardId: string) => {
     if (!canAct || event.button !== 0) return
     pointerStart.current = { cardId, startX: event.clientX, startY: event.clientY, moved: false }
@@ -1145,6 +1206,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         <div className="table-top-hud grid grid-cols-3 items-start pt-3">
           <div className="table-top-left min-w-0">
             <div className={`table-top-left-inner ${isSpectator ? 'is-spectator' : ''}`}>
+              {experimentalP2p && !isCloudRoom && <span className="experimental-p2p-badge">EXPERIMENTAL P2P · 0 STAKE</span>}
               {squadBadge && <span className="squad-badge">{squadBadge}</span>}
               {isSpectator && (
                 <span className="spectator-badge" title={playerNames.join(' vs ')}>SPECTATING · ROOM {state.code}</span>
@@ -1219,16 +1281,53 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               </button>
             )}
             {!isSpectator && (
-              <button
-                type="button"
-                className={`hud-toggle hud-icon-text match-exit-button ${isCustom ? 'is-custom' : ''}`}
-                onClick={onLeave}
-                aria-label={isCustom ? 'Back to lobby' : 'Leave match'}
-                title={isCustom ? 'Back to lobby' : 'Leave match'}
-              >
-                <span className="match-exit-long">{isCustom ? 'BACK TO LOBBY' : 'LEAVE MATCH'}</span>
-                <span className="match-exit-short" aria-hidden="true">{isCustom ? 'LOBBY' : 'LEAVE'}</span>
-              </button>
+              <div className="match-exit-wrap" ref={exitWrapRef}>
+                <button
+                  type="button"
+                  className={`hud-toggle hud-icon match-exit-icon ${exitConfirmOpen ? 'is-active' : ''}`}
+                  onClick={() => {
+                    if (exitNeedsConfirm) setExitConfirmOpen((open) => !open)
+                    else onLeave()
+                  }}
+                  aria-label="Exit Match"
+                  title="EXIT MATCH"
+                  aria-expanded={exitNeedsConfirm ? exitConfirmOpen : undefined}
+                >
+                  <ExitIcon />
+                </button>
+                <AnimatePresence>
+                  {exitConfirmOpen && exitNeedsConfirm && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                      transition={{ duration: 0.14 }}
+                      className="exit-confirm-popover"
+                      role="dialog"
+                      aria-label="Leave match confirmation"
+                    >
+                      <p className="exit-confirm-title">LEAVE MATCH?</p>
+                      <div className="exit-confirm-actions">
+                        <button
+                          type="button"
+                          className="exit-confirm-btn is-exit"
+                          onClick={() => { setExitConfirmOpen(false); onLeave() }}
+                        >
+                          EXIT
+                        </button>
+                        <button
+                          type="button"
+                          className="exit-confirm-btn is-stay"
+                          onClick={() => setExitConfirmOpen(false)}
+                          autoFocus
+                        >
+                          STAY
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             )}
             {!isSpectator && (
               <button className="settings-button" onClick={() => setShowSettings(true)} aria-label="Open settings" title="Settings">⚙</button>
@@ -1574,7 +1673,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             profile={profile}
             onProfileChange={onProfileChange}
             onLogout={onLogout}
-            transportLabel={transportLabel}
+            transportLabel={isCloudRoom ? 'CLOUD ONLINE' : isCloudAuthEnabled && experimentalP2p ? 'EXPERIMENTAL P2P' : (transportLabel ?? 'P2P / LOCAL MODE')}
             dragOnly={dragOnly}
             onDragOnlyChange={setDragOnlyPref}
             turnTimer={turnTimer}
@@ -1583,6 +1682,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             onSfxEnabledChange={setSoundPref}
             chatToastsEnabled={chatToasts}
             onChatToastsEnabledChange={setChatToastsPref}
+            experimentalP2pEnabled={experimentalP2p}
+            onExperimentalP2pChange={setExperimentalP2pPref}
             onOpenProfile={() => { setShowSettings(false); setShowProfile(true) }}
           />
         )}
@@ -1608,6 +1709,13 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           <FriendsModal
             profile={profile}
             presence={friendPresence}
+            inviteRoom={{
+              code: state.code,
+              gameMode: state.gameMode,
+              playerCount: state.players.length,
+              bet: state.bet ?? 0,
+              transport: isCloudRoom ? 'cloud' : 'p2p',
+            }}
             onClose={() => setShowFriends(false)}
           />
         )}
@@ -1635,9 +1743,9 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
           >
             <motion.div initial={{ scale: 0.9, y: 16 }} animate={{ scale: 1, y: 0 }} className="panel-frame p-5 text-center sm:p-10">
               <p className="font-rajdhani text-xs tracking-[0.5em] text-red-300/80">CONNECTION LOST</p>
-              <h2 className="mt-2 font-chakra text-2xl tracking-[0.2em] sm:text-4xl text-white">OPPONENT DISCONNECTED</h2>
+              <h2 className="mt-2 font-chakra text-2xl tracking-[0.2em] sm:text-4xl text-white">OPPONENT / HOST DISCONNECTED</h2>
               <p className="mt-3 font-rajdhani tracking-widest text-white/55">The other Tenno left the match.</p>
-              <button className="action-button mt-7" onClick={onLeave}>RETURN TO LOBBY</button>
+              <button className="action-button mt-7" onClick={onLeave}>RETURN</button>
             </motion.div>
           </motion.div>
         )}

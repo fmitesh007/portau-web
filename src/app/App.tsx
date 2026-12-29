@@ -3,8 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { applyAction, botAction, toRoomView } from '../lib/game/cards'
 import { subscribeFriendsPresence, subscribeRoomInvites, type FriendStatus, type RoomInvite } from '../lib/friends'
 import { loadProfile, saveProfile } from '../lib/profile/auth'
-import { fetchRoom, saveRoom, subscribeRoom } from '../lib/network/supabase'
-import { cloudMode, transportLabel } from '../lib/network/transport'
+import { deleteRoom, fetchRoom, saveRoom, subscribeRoom } from '../lib/network/supabase'
+import { isCloudAuthEnabled, transportLabel } from '../lib/transport'
 import { AuthModal } from '../components/modals/AuthModal'
 import { GameTable } from '../features/table/GameTable'
 import { Lobby } from '../features/lobby/Lobby'
@@ -21,7 +21,8 @@ export default function App() {
   const [lobbyStatus, setLobbyStatus] = useState<'lobby' | 'searching'>('lobby')
   const [friendPresence, setFriendPresence] = useState<Record<string, FriendStatus>>({})
   const [incomingInvite, setIncomingInvite] = useState<RoomInvite | null>(null)
-  const [pendingJoinCode, setPendingJoinCode] = useState<string | null>(null)
+  const [pendingInvite, setPendingInvite] = useState<RoomInvite | null>(null)
+  const [initialLobbyView, setInitialLobbyView] = useState<'home' | 'custom'>('home')
   const roomRef = useRef<RoomState | null>(null)
   const profileRef = useRef<Profile | null>(null)
   const chipsRef = useRef<number | null>(null)
@@ -42,22 +43,22 @@ export default function App() {
 
   // Lobby presence powers friend online status across devices (Cloud mode).
   useEffect(() => {
-    if (!cloudMode || !profile || profile.isGuest) {
+    if (!isCloudAuthEnabled || !profile || profile.isGuest) {
       setFriendPresence({})
       return
     }
     const status: FriendStatus = session ? 'in_game' : lobbyStatus
     return subscribeFriendsPresence(profile.id, status, setFriendPresence)
-  }, [cloudMode, profile?.id, profile?.isGuest, session, lobbyStatus])
+  }, [profile?.id, profile?.isGuest, session, lobbyStatus])
 
   // Room invites are received globally while signed in to a Cloud account.
   useEffect(() => {
-    if (!cloudMode || !profile || profile.isGuest) {
+    if (!isCloudAuthEnabled || !profile || profile.isGuest) {
       setIncomingInvite(null)
       return
     }
     return subscribeRoomInvites(profile.id, (invite) => setIncomingInvite(invite))
-  }, [cloudMode, profile?.id, profile?.isGuest])
+  }, [profile?.id, profile?.isGuest])
 
   useEffect(() => {
     if (!session?.transport) return
@@ -71,7 +72,7 @@ export default function App() {
   }, [session])
 
   useEffect(() => {
-    if (!session || session.mode !== 'online' || !cloudMode || session.transport) return
+    if (!session || session.mode !== 'online' || !isCloudAuthEnabled || session.transport) return
     let active = true
     const apply = (incoming: RoomState) => {
       if ((roomRef.current?.revision ?? 0) > incoming.revision) return
@@ -100,7 +101,7 @@ export default function App() {
       if (next === current) return
       roomRef.current = next
       setRoom(next)
-      if (session?.mode !== 'online' || !cloudMode) return
+      if (session?.mode !== 'online' || session.transport || !isCloudAuthEnabled) return
 
       const saved = await saveRoom(next, current.revision)
       if (saved) return
@@ -162,6 +163,7 @@ export default function App() {
   const start = (nextSession: Session, initial: RoomState) => {
     setError('')
     setDisconnected(false)
+    setInitialLobbyView(nextSession.origin === 'custom' ? 'custom' : 'home')
     // Lobby already created/joined the remote room; App only adopts it here.
     roomRef.current = initial
     setRoom(initial)
@@ -170,11 +172,43 @@ export default function App() {
 
   const leave = () => {
     const current = roomRef.current
-    if (session?.role === 'spectator' && session.spectatorId && current) {
-      if (session.transport) session.transport.dispatch({ type: 'leaveSpectator', id: session.spectatorId })
-      else if (cloudMode) void saveRoom(applyAction(current, { type: 'leaveSpectator', id: session.spectatorId }))
+    const activeSession = session
+    if (activeSession) setInitialLobbyView(activeSession.origin === 'custom' ? 'custom' : 'home')
+    if (activeSession && current) {
+      const transport = activeSession.transport
+      if (transport) {
+        if (activeSession.role === 'spectator') {
+          if (activeSession.spectatorId) transport.dispatch({ type: 'leaveSpectator', id: activeSession.spectatorId })
+          transport.close()
+        } else if (current.status === 'playing' && transport.leave) {
+          transport.leave(activeSession.seat, 'left')
+        } else {
+          transport.close()
+        }
+      }
+      const cloudCleanup = isCloudAuthEnabled && activeSession.mode === 'online' && (Boolean(activeSession.cloudRoom) || !transport)
+      if (cloudCleanup) {
+        if (activeSession.role === 'spectator' && activeSession.spectatorId) {
+          const next = applyAction(current, { type: 'leaveSpectator', id: activeSession.spectatorId })
+          if (next !== current) void saveRoom(next, current.revision).catch(() => {})
+        } else if (activeSession.role === 'player' && current.status === 'playing') {
+          const forfeit = applyAction(current, { type: 'forfeit', seat: activeSession.seat })
+          if (forfeit !== current) {
+            void saveRoom(forfeit, current.revision)
+              .then(async (saved) => {
+                if (saved) return
+                const fresh = await fetchRoom(activeSession.code).catch(() => null)
+                if (!fresh || fresh.status !== 'playing') return
+                const retry = applyAction(fresh, { type: 'forfeit', seat: activeSession.seat })
+                if (retry !== fresh) await saveRoom(retry, fresh.revision)
+              })
+              .catch(() => {})
+          }
+        } else if (activeSession.role === 'player' && current.status === 'waiting' && activeSession.isHost) {
+          void deleteRoom(activeSession.code).catch(() => {})
+        }
+      }
     }
-    session?.transport?.close()
     setSession(null)
     setRoom(null)
     roomRef.current = null
@@ -189,10 +223,10 @@ export default function App() {
     const invite = incomingInvite
     if (!invite) return
     setIncomingInvite(null)
-    if (!cloudMode) return
+    if (!isCloudAuthEnabled) return
     if (session) leave()
     setLobbyStatus('lobby')
-    setPendingJoinCode(invite.code)
+    setPendingInvite(invite)
   }
 
   const changeProfile = (next: Profile | null) => {
@@ -208,9 +242,11 @@ export default function App() {
   const timeoutAuthority = Boolean(
     session && room && session.role !== 'spectator' && (
       session.mode === 'local' ||
-      (cloudMode
-        ? session.seat === room.turn || (Boolean(currentPlayer?.isBot) && Boolean(session.isHost))
-        : Boolean(session.isHost))
+      (session.transport
+        ? Boolean(session.isHost)
+        : isCloudAuthEnabled
+          ? session.seat === room.turn || (Boolean(currentPlayer?.isBot) && Boolean(session.isHost))
+          : Boolean(session.isHost))
     ),
   )
 
@@ -221,8 +257,9 @@ export default function App() {
           profile={profile}
           onProfileChange={changeProfile}
           onStart={start}
-          pendingJoinCode={pendingJoinCode}
-          onPendingJoinConsumed={() => setPendingJoinCode(null)}
+          pendingInvite={pendingInvite}
+          onPendingJoinConsumed={() => setPendingInvite(null)}
+          initialView={initialLobbyView}
           onStatusChange={setLobbyStatus}
           friendPresence={friendPresence}
         />
@@ -242,7 +279,8 @@ export default function App() {
           onLogout={() => changeProfile(null)}
           isOnline={session.mode === 'online'}
           isCustom={Boolean(session.custom)}
-          transportLabel={transportLabel}
+          isCloudRoom={Boolean(session.cloudRoom) || (!session.transport && isCloudAuthEnabled && session.mode === 'online')}
+          transportLabel={transportLabel()}
           disconnected={disconnected}
           timeoutAuthority={timeoutAuthority}
           friendPresence={friendPresence}
@@ -265,7 +303,7 @@ export default function App() {
                 <strong>{incomingInvite.fromName}</strong> invited you to room <strong>{incomingInvite.code}</strong>
               </p>
               <p className="invite-meta">
-                {incomingInvite.gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'} · {incomingInvite.playerCount}P · STAKE ◇ {incomingInvite.bet.toLocaleString()}
+                {incomingInvite.gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'} · {incomingInvite.playerCount}P · {incomingInvite.transport === 'p2p' ? 'EXPERIMENTAL P2P · 0 STAKE' : `STAKE ◇ ${incomingInvite.bet.toLocaleString()}`}
               </p>
               <div className="invite-actions">
                 <button className="action-button" onClick={acceptInvite}>JOIN</button>

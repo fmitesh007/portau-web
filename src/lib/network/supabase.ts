@@ -182,6 +182,73 @@ export async function measureRoomPing(code: string): Promise<number | null> {
   return Math.max(0, Math.round(performance.now() - started))
 }
 
+export type RoomPingReport = { seat: number; profileId?: string; ms: number }
+
+type PingRoom = {
+  channel: RealtimeChannel
+  ready: boolean
+  queue: RoomPingReport[]
+  listeners: Set<(report: RoomPingReport) => void>
+}
+
+const pingRooms = new Map<string, PingRoom>()
+
+const isPingReport = (value: unknown): value is RoomPingReport => {
+  if (!value || typeof value !== 'object') return false
+  const report = value as Record<string, unknown>
+  return typeof report.seat === 'number' && Number.isInteger(report.seat) && report.seat >= 0 && report.seat <= 3
+    && typeof report.ms === 'number' && Number.isFinite(report.ms) && report.ms >= 0 && report.ms <= 15000
+    && (report.profileId === undefined || typeof report.profileId === 'string')
+}
+
+function getPingRoom(code: string): PingRoom | null {
+  if (!supabase) return null
+  const existing = pingRooms.get(code)
+  if (existing) return existing
+  const room: PingRoom = {
+    channel: supabase.channel(`portau-ping-${code}`),
+    ready: false,
+    queue: [],
+    listeners: new Set(),
+  }
+  pingRooms.set(code, room)
+  room.channel
+    .on('broadcast', { event: 'ping-report' }, ({ payload }) => {
+      if (!isPingReport(payload)) return
+      for (const listener of room.listeners) listener(payload)
+    })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        room.ready = true
+        const pending = room.queue.splice(0)
+        for (const report of pending) void room.channel.send({ type: 'broadcast', event: 'ping-report', payload: report })
+      } else {
+        room.ready = false
+      }
+    })
+  return room
+}
+
+export function subscribeRoomPings(code: string, onReport: (report: RoomPingReport) => void): () => void {
+  const room = getPingRoom(code)
+  if (!room) return () => {}
+  room.listeners.add(onReport)
+  return () => {
+    room.listeners.delete(onReport)
+    if (room.listeners.size > 0) return
+    pingRooms.delete(code)
+    void supabase?.removeChannel(room.channel)
+  }
+}
+
+export function sendRoomPingReport(code: string, report: RoomPingReport): void {
+  if (!isPingReport(report)) return
+  const room = getPingRoom(code)
+  if (!room) return
+  if (room.ready) void room.channel.send({ type: 'broadcast', event: 'ping-report', payload: report })
+  else room.queue.push(report)
+}
+
 export async function countRecentQueue(windowSec = 60): Promise<number> {
   if (!supabase) return 0
   const cutoff = new Date(Date.now() - windowSec * 1000).toISOString()

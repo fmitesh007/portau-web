@@ -1,5 +1,6 @@
 import { Peer, type DataConnection } from 'peerjs'
 import { applyAction, createRoom, makeCode, MAX_CHAT_MESSAGES, reconcileBet, reconcileBetMulti } from '../game/cards'
+import { CLOUD_STAKE_ROOM_ERROR, EXPERIMENTAL_NAT_ERROR } from '../transport'
 import type { ChatMessage, GameAction, GameMode, GameTransport, PlayerIdentity, PlayerRole, RoomState, Seat, Spectator } from '../../types/game'
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
@@ -16,9 +17,17 @@ type WireMessage =
   | HelloMessage
   | { type: 'action'; action: GameAction }
   | { type: 'chat'; msg: ChatMessage }
-  | { type: 'ping'; ts: number }
-  | { type: 'pong'; ts: number }
+  | { type: 'ping'; id: number; ts: number }
+  | { type: 'pong'; id: number; ts: number }
+  | { type: 'pings'; pings: Record<number, number> }
+  | { type: 'peerLeft'; seat?: Seat; reason?: string }
   | { type: 'error'; message: string }
+
+const isPingMap = (value: unknown): value is Record<number, number> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  return Object.entries(value as Record<string, unknown>).every(([key, ms]) =>
+    /^\d+$/.test(key) && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= 15000)
+}
 
 const isWireMessage = (value: unknown): value is WireMessage => {
   if (!value || typeof value !== 'object') return false
@@ -29,8 +38,9 @@ const isWireMessage = (value: unknown): value is WireMessage => {
     || message.type === 'hello'
     || message.type === 'action'
     || message.type === 'chat'
-    || (message.type === 'ping' && typeof message.ts === 'number')
-    || (message.type === 'pong' && typeof message.ts === 'number')
+    || ((message.type === 'ping' || message.type === 'pong') && typeof message.id === 'number' && typeof message.ts === 'number')
+    || (message.type === 'pings' && isPingMap(message.pings))
+    || message.type === 'peerLeft'
     || (message.type === 'error' && typeof message.message === 'string')
 }
 
@@ -51,10 +61,16 @@ export class P2PTransport implements GameTransport {
   private readonly chatHandlers = new Set<(msg: ChatMessage) => void>()
   private readonly disconnectHandlers = new Set<() => void>()
   private readonly pingHandlers = new Set<(ms: number | null) => void>()
+  private readonly pingsHandlers = new Set<(pings: Record<number, number>) => void>()
+  private readonly rttByKey = new Map<string, number>()
+  private readonly pendingPings = new Map<string, { id: number; ts: number }>()
   private state: RoomState | null
   private chat: ChatMessage[] = []
   private closed = false
-  private pendingPingTs: number | null = null
+  private pingSeq = 0
+  private hostRtt: number | null = null
+  private lastHostPings: Record<number, number> = {}
+  private latestPings: Record<number, number> = {}
   private readonly pingTimer: number
 
   constructor(
@@ -63,7 +79,7 @@ export class P2PTransport implements GameTransport {
     private readonly role: 'host' | 'joiner',
   ) {
     this.state = initial
-    this.pingTimer = window.setInterval(() => this.pingTick(), 3000)
+    this.pingTimer = window.setInterval(() => this.pingTick(), 2500)
     peer.on('disconnected', () => this.notifyDisconnect())
     peer.on('error', () => this.notifyDisconnect())
   }
@@ -84,13 +100,19 @@ export class P2PTransport implements GameTransport {
     connection.on('data', (data: unknown) => this.receive(data, key))
     connection.on('close', () => this.forget(key))
     connection.on('error', () => this.forget(key))
-    if (connection.open) this.sendPing(connection)
-    else connection.once('open', () => this.sendPing(connection))
+    if (connection.open) this.sendPing(key)
+    else connection.once('open', () => this.sendPing(key))
   }
 
   onPing(handler: (ms: number | null) => void): () => void {
     this.pingHandlers.add(handler)
     return () => this.pingHandlers.delete(handler)
+  }
+
+  onPings(handler: (pings: Record<number, number>) => void): () => void {
+    this.pingsHandlers.add(handler)
+    if (Object.keys(this.latestPings).length > 0) handler(this.latestPings)
+    return () => this.pingsHandlers.delete(handler)
   }
 
   setState(state: RoomState): void {
@@ -141,6 +163,17 @@ export class P2PTransport implements GameTransport {
     this.disconnectHandlers.add(handler)
   }
 
+  leave(seat?: Seat, reason = 'left'): void {
+    if (this.closed) return
+    const message: WireMessage = { type: 'peerLeft', seat, reason }
+    if (this.role === 'host') this.broadcast(message)
+    else {
+      const connection = this.connections.values().next().value
+      if (connection?.open) connection.send(message)
+    }
+    window.setTimeout(() => this.close(), 100)
+  }
+
   close(): void {
     if (this.closed) return
     this.closed = true
@@ -148,25 +181,47 @@ export class P2PTransport implements GameTransport {
     for (const connection of this.connections.values()) connection.close()
     this.connections.clear()
     this.owners.clear()
+    this.rttByKey.clear()
+    this.pendingPings.clear()
     this.peer.destroy()
     this.stateHandlers.clear()
     this.chatHandlers.clear()
     this.disconnectHandlers.clear()
     this.pingHandlers.clear()
+    this.pingsHandlers.clear()
   }
 
   private receive(data: unknown, key: string): void {
     if (!isWireMessage(data) || this.closed) return
     if (data.type === 'ping') {
-      this.connections.get(key)?.send({ type: 'pong', ts: data.ts })
+      this.connections.get(key)?.send({ type: 'pong', id: data.id, ts: data.ts })
       return
     }
     if (data.type === 'pong') {
-      const ms = Date.now() - data.ts
-      if (ms >= 0 && ms <= 15000) {
-        this.pendingPingTs = null
-        this.emitPing(ms)
+      const pending = this.pendingPings.get(key)
+      if (!pending || pending.id !== data.id) return
+      this.pendingPings.delete(key)
+      const ms = Math.max(0, Math.round(Date.now() - pending.ts))
+      if (ms > 15000) return
+      this.rttByKey.set(key, ms)
+      this.emitPing(ms)
+      if (this.role === 'host') {
+        this.publishHostPings()
+      } else {
+        this.hostRtt = ms
+        this.publishClientPings()
       }
+      return
+    }
+    if (data.type === 'pings') {
+      if (this.role !== 'host') {
+        this.lastHostPings = { ...data.pings }
+        this.publishClientPings()
+      }
+      return
+    }
+    if (data.type === 'peerLeft') {
+      this.notifyDisconnect()
       return
     }
     if (data.type === 'state') {
@@ -193,24 +248,49 @@ export class P2PTransport implements GameTransport {
 
   private pingTick(): void {
     if (this.closed) return
-    const open = [...this.connections.values()].filter((connection) => connection.open)
+    const open = [...this.connections.keys()].filter((key) => this.connections.get(key)?.open)
     if (!open.length) {
-      this.pendingPingTs = null
-      this.emitPing(null)
+      if (this.role === 'host' && Object.keys(this.latestPings).length > 0) this.emitPings({})
       return
     }
-    if (this.pendingPingTs !== null && Date.now() - this.pendingPingTs > 5000) {
-      this.pendingPingTs = null
-      this.emitPing(null)
-    }
-    for (const connection of open) this.sendPing(connection)
+    for (const key of open) this.sendPing(key)
   }
 
-  private sendPing(connection: DataConnection): void {
-    if (!connection.open || this.closed) return
+  private sendPing(key: string): void {
+    const connection = this.connections.get(key)
+    if (!connection?.open || this.closed) return
+    const id = ++this.pingSeq
     const ts = Date.now()
-    this.pendingPingTs = ts
-    connection.send({ type: 'ping', ts })
+    this.pendingPings.set(key, { id, ts })
+    connection.send({ type: 'ping', id, ts })
+  }
+
+  private publishHostPings(): void {
+    const pings: Record<number, number> = {}
+    let sum = 0
+    let count = 0
+    for (const [key, owner] of this.owners) {
+      if (owner.role !== 'player' || owner.seat === undefined) continue
+      const ms = this.rttByKey.get(key)
+      if (ms === undefined) continue
+      pings[owner.seat] = ms
+      sum += ms
+      count++
+    }
+    if (count > 0) pings[0] = Math.round(sum / count)
+    this.emitPings(pings)
+    this.broadcast({ type: 'pings', pings })
+  }
+
+  private publishClientPings(): void {
+    const pings: Record<number, number> = { ...this.lastHostPings }
+    if (this.hostRtt !== null) pings[0] = this.hostRtt
+    this.emitPings(pings)
+  }
+
+  private emitPings(pings: Record<number, number>): void {
+    this.latestPings = pings
+    for (const handler of this.pingsHandlers) handler(pings)
   }
 
   private emitPing(ms: number | null): void {
@@ -233,13 +313,21 @@ export class P2PTransport implements GameTransport {
     const owner = this.owners.get(key)
     this.connections.delete(key)
     this.owners.delete(key)
-    if (!owner || this.closed || this.role !== 'host' || !this.state) return
+    this.pendingPings.delete(key)
+    this.rttByKey.delete(key)
+    if (!owner || this.closed) return
+    if (this.role !== 'host') {
+      if (owner.role === 'player') this.notifyDisconnect()
+      return
+    }
+    if (!this.state) return
     if (owner.role === 'spectator' && owner.spectatorId) {
       const next = applyAction(this.state, { type: 'leaveSpectator', id: owner.spectatorId })
       if (next !== this.state) this.setState(next)
     } else if (owner.role === 'player' && this.state.status === 'playing') {
       this.notifyDisconnect()
     }
+    this.publishHostPings()
   }
 
   private emitState(state: RoomState): void {
@@ -260,8 +348,13 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
   const transport = new P2PTransport(peer, initial, 'host')
   try {
     await new Promise<void>((resolve, reject) => {
-      peer.once('open', () => resolve())
+      const timer = window.setTimeout(() => {
+        peer.destroy()
+        reject(new Error('PeerJS open timed out'))
+      }, 8000)
+      peer.once('open', () => { window.clearTimeout(timer); resolve() })
       peer.once('error', (error) => {
+        window.clearTimeout(timer)
         peer.destroy()
         reject(isErrorType(error, 'unavailable-id') ? new Error(ROOM_NOT_FOUND) : error)
       })
@@ -285,6 +378,8 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
     const ready = () => {
       const current = transport.currentState
       if (!current) { reject(ROOM_NOT_FOUND); return }
+      // Experimental P2P joiners lock stake to 0 and must not enter a staked room.
+      if (metadata.preferredBet === 0 && (current.bet ?? 0) > 0) { reject(CLOUD_STAKE_ROOM_ERROR); return }
       const freeSeat = current.players.findIndex((player) => !player.name) as Seat
       const asSpectator = metadata.kind === 'spectator' || freeSeat < 0 || current.status !== 'waiting'
       if (asSpectator) {
@@ -331,11 +426,12 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
 export async function joinP2P(
   id: string,
   identity: PlayerIdentity & { preferredBet?: number },
-  options: { timeoutMs?: number; asSpectator?: boolean } = {},
+  options: { timeoutMs?: number; asSpectator?: boolean; natHint?: boolean } = {},
 ): Promise<{ transport: P2PTransport; state: RoomState; role: PlayerRole; seat: Seat | null; spectatorId?: string; chat: ChatMessage[] }> {
   const peer = new Peer()
   const transport = new P2PTransport(peer, null, 'joiner')
   const timeoutMs = options.timeoutMs ?? 6000
+  const natError = options.natHint ? EXPERIMENTAL_NAT_ERROR : ROOM_NOT_FOUND
 
   return new Promise((resolve, reject) => {
     let settled = false
@@ -346,9 +442,13 @@ export async function joinP2P(
       transport.close()
       reject(error)
     }
-    const timer = window.setTimeout(() => fail(new Error(ROOM_NOT_FOUND)), timeoutMs)
+    const timer = window.setTimeout(() => fail(new Error(natError)), timeoutMs)
 
-    peer.once('error', () => fail(new Error(ROOM_NOT_FOUND)))
+    peer.once('error', (error) => {
+      const type = (error as { type?: string } | null)?.type
+      if (options.natHint && type !== 'peer-unavailable' && type !== 'invalid-id') fail(new Error(EXPERIMENTAL_NAT_ERROR))
+      else fail(new Error(ROOM_NOT_FOUND))
+    })
     peer.once('open', () => {
       const metadata: JoinMetadata = {
         ...identity,
@@ -356,6 +456,8 @@ export async function joinP2P(
         spectatorId: options.asSpectator ? peer.id : undefined,
       }
       const connection = peer.connect(id, { reliable: true, metadata })
+      connection.on('error', () => fail(new Error(natError)))
+      connection.on('close', () => fail(new Error(ROOM_NOT_FOUND)))
       connection.on('data', (data: unknown) => {
         if (settled || !isWireMessage(data)) return
         if (data.type === 'error') {
@@ -492,8 +594,13 @@ export async function createP2PQuickHost(
   const transport = new P2PTransport(peer, null, 'host')
   try {
     await new Promise<void>((resolve, reject) => {
-      peer.once('open', () => resolve())
+      const timer = window.setTimeout(() => {
+        peer.destroy()
+        reject(new Error(MATCH_JOIN_FAILED))
+      }, 8000)
+      peer.once('open', () => { window.clearTimeout(timer); resolve() })
       peer.once('error', (error) => {
+        window.clearTimeout(timer)
         peer.destroy()
         reject(isErrorType(error, 'unavailable-id') ? new Error(PEER_ID_UNAVAILABLE) : new Error(MATCH_JOIN_FAILED))
       })
@@ -545,9 +652,11 @@ export async function joinP2PQuick(
   id: string,
   identity: PlayerIdentity & { chips: number; preferredBet: number },
   timeoutMs = 8000,
+  natHint = false,
 ): Promise<{ transport: P2PTransport; state: RoomState }> {
   const peer = new Peer()
   const transport = new P2PTransport(peer, null, 'joiner')
+  const failMessage = natHint ? EXPERIMENTAL_NAT_ERROR : MATCH_JOIN_FAILED
 
   return new Promise((resolve, reject) => {
     let settled = false
@@ -558,11 +667,13 @@ export async function joinP2PQuick(
       transport.close()
       reject(new Error(message))
     }
-    const timer = window.setTimeout(() => fail('Match handshake timed out — try searching again'), timeoutMs)
+    const timer = window.setTimeout(() => fail(natHint ? EXPERIMENTAL_NAT_ERROR : 'Match handshake timed out — try searching again'), timeoutMs)
 
-    peer.once('error', () => fail(MATCH_JOIN_FAILED))
+    peer.once('error', () => fail(failMessage))
     peer.once('open', () => {
       const connection = peer.connect(id, { reliable: true })
+      connection.on('error', () => fail(failMessage))
+      connection.on('close', () => fail(failMessage))
       connection.on('open', () => {
         connection.send({
           type: 'hello',

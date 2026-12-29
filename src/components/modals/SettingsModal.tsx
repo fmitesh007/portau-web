@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { GameMode, Profile } from '../../types/game'
 import { AvatarFrame } from '../ui/AvatarFrame'
+import { isCloudAuthEnabled } from '../../lib/transport'
 import { AuthModal } from './AuthModal'
 
 type Tab = 'how' | 'rules' | 'controls' | 'profile' | 'session'
@@ -16,6 +17,8 @@ type Props = {
   onSfxEnabledChange: (value: boolean) => void
   chatToastsEnabled: boolean
   onChatToastsEnabledChange: (value: boolean) => void
+  experimentalP2pEnabled?: boolean
+  onExperimentalP2pChange?: (value: boolean) => void
   onOpenProfile?: () => void
   onClose: () => void
   onLeave: () => void
@@ -57,7 +60,7 @@ const TABS: [Tab, string][] = [
   ['session', 'SESSION'],
 ]
 
-export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turnTimer, onTurnTimerChange, sfxEnabled, onSfxEnabledChange, chatToastsEnabled, onChatToastsEnabledChange, onOpenProfile, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
+export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turnTimer, onTurnTimerChange, sfxEnabled, onSfxEnabledChange, chatToastsEnabled, onChatToastsEnabledChange, experimentalP2pEnabled = false, onExperimentalP2pChange, onOpenProfile, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
   const [tab, setTab] = useState<Tab>('how')
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
 
@@ -156,6 +159,23 @@ export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turn
                   <span className="settings-toggle-state">{chatToastsEnabled ? 'ON' : 'OFF'}</span>
                 </button>
                 <p className="settings-hint">Show a small top-right alert when another player sends a chat message.</p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={experimentalP2pEnabled}
+                  disabled={!isCloudAuthEnabled || !onExperimentalP2pChange}
+                  className={`settings-toggle ${experimentalP2pEnabled ? 'is-on' : ''}`}
+                  onClick={() => onExperimentalP2pChange?.(!experimentalP2pEnabled)}
+                >
+                  <span className="settings-key">EXPERIMENTAL P2P (0 STAKE)</span>
+                  <span className="settings-toggle-state">{experimentalP2pEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+                <p className="settings-hint">ON: Use direct WebRTC (PeerJS) for matchmaking/gameplay even with Cloud online accounts. Stake is locked to 0 chips. OFF: Use normal Cloud Realtime gameplay.</p>
+                <p className="settings-hint">
+                  {isCloudAuthEnabled
+                    ? 'HOW TO USE: Best for friends on same Wi-Fi / good NAT. 0 stake only.'
+                    : 'Already in P2P / Local mode.'}
+                </p>
               </section>
             )}
 
