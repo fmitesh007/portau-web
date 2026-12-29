@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import type { GameMode, Profile } from '../../types/game'
 import {
+  FRIENDS_TABLE_MISSING_MESSAGE,
   cloudFriendsEnabled,
   fetchFriends,
   readLocalFriends,
@@ -42,6 +43,7 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [loadError, setLoadError] = useState('')
+  const [tableMissing, setTableMissing] = useState(false)
   const [localFriends, setLocalFriends] = useState(() => readLocalFriends())
 
   const load = async () => {
@@ -49,11 +51,17 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
       const next = await fetchFriends(profile)
       setSnapshot(next)
       setLoadError('')
+      setTableMissing(false)
       if (!cloud) setLocalFriends(readLocalFriends())
     } catch (err) {
       // Transient refresh failure keeps the last good list on screen.
       const message = err instanceof Error ? err.message : err && typeof err === 'object' && 'message' in err ? String(err.message) : ''
-      setLoadError(message || 'Could not load friends')
+      if (message === FRIENDS_TABLE_MISSING_MESSAGE) {
+        setTableMissing(true)
+        setLoadError('')
+      } else {
+        setLoadError(message || 'Could not load friends')
+      }
     }
   }
 
@@ -68,6 +76,7 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
   }
 
   const addFriend = async () => {
+    if (tableMissing) return
     setError('')
     setNotice('')
     setBusy(true)
@@ -82,7 +91,13 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
       await load()
       changed()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add friend')
+      const message = err instanceof Error ? err.message : 'Could not add friend'
+      if (message === FRIENDS_TABLE_MISSING_MESSAGE) {
+        setTableMissing(true)
+        setError('')
+      } else {
+        setError(message)
+      }
     } finally {
       setBusy(false)
     }
@@ -98,7 +113,13 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
       await load()
       changed()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update request')
+      const message = err instanceof Error ? err.message : 'Could not update request'
+      if (message === FRIENDS_TABLE_MISSING_MESSAGE) {
+        setTableMissing(true)
+        setError('')
+      } else {
+        setError(message)
+      }
     } finally {
       setBusy(false)
     }
@@ -150,26 +171,15 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
         className="friends-panel"
       >
         <header className="friends-header">
-          <div>
-            <p className="friends-title">FRIENDS</p>
-            <p className="friends-subtitle">{cloud ? 'CLOUD SOCIAL LINK' : 'LOCAL ROSTER'}</p>
-          </div>
+          <p className="friends-title">FRIENDS</p>
           <button className="store-close" onClick={onClose} aria-label="Close friends">✕</button>
         </header>
 
         <div className="friends-body">
           {error && <p className="profile-message is-error" role="alert">{error}</p>}
-          {loadError && <p className="profile-message is-error" role="alert">{loadError}</p>}
+          {loadError && !tableMissing && <p className="profile-message is-error" role="alert">{loadError}</p>}
+          {tableMissing && <p className="friends-setup-note" role="status">{FRIENDS_TABLE_MISSING_MESSAGE}</p>}
           {notice && <p className="profile-message is-notice" role="status">{notice}</p>}
-
-          <p className="friends-note">
-            {cloud
-              ? 'Cloud mode syncs friends across devices.'
-              : 'Local mode: friends are saved on this device. Cloud mode syncs across devices.'}
-            {!cloud && (
-              <> {inviteRoom ? <>Share room code <strong>{inviteRoom.code}</strong> in P2P mode.</> : <>Share your room code in P2P mode.</>}</>
-            )}
-          </p>
 
           <section className="friends-section">
             <p className="store-section-title">ADD FRIEND</p>
@@ -179,11 +189,11 @@ export function FriendsModal({ profile, presence = {}, inviteRoom, onClose, onCh
                 value={username}
                 maxLength={20}
                 onChange={(event) => setUsername(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter' && !busy) void addFriend() }}
+                onKeyDown={(event) => { if (event.key === 'Enter' && !busy && !tableMissing) void addFriend() }}
                 placeholder="Tenno username"
                 aria-label="Friend username"
               />
-              <button className="store-button" disabled={busy || !username.trim()} onClick={() => void addFriend()}>ADD FRIEND</button>
+              <button className="store-button" disabled={busy || !username.trim() || tableMissing} onClick={() => void addFriend()}>ADD FRIEND</button>
             </div>
           </section>
 

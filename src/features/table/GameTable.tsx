@@ -111,7 +111,7 @@ type PlayerHudProps = {
   glyphId?: string
   avatarUrl?: string
   isSelf?: boolean
-  ping: PingDisplay
+  ping?: PingDisplay | null
   onClick?: () => void
 }
 
@@ -136,8 +136,12 @@ function PlayerHud({ points, status, active, variant, name, position, seat, glyp
         <p className="player-hud-points">{points} POINTS</p>
         <p className={`player-hud-status ${active ? 'is-live' : ''}`}>
           <span className="player-hud-state">{status} P{seat + 1}</span>
-          <span className="player-hud-sep" aria-hidden="true">·</span>
-          <HudPing ping={ping} />
+          {ping && (
+            <>
+              <span className="player-hud-sep" aria-hidden="true">·</span>
+              <HudPing ping={ping} />
+            </>
+          )}
         </p>
       </div>
     </div>
@@ -149,7 +153,7 @@ function SquadHand({ state, seat, active, position = 'top', ping, onSelect }: {
   seat: Seat
   active: boolean
   position?: 'top' | 'bottom'
-  ping?: PingDisplay
+  ping?: PingDisplay | null
   onSelect?: () => void
 }) {
   const player = state.players[seat]
@@ -184,7 +188,7 @@ type PlayerActionPopoverProps = {
   seat: Seat
   points: number
   status: string
-  ping: PingDisplay
+  ping: PingDisplay | null
   myProfile: Profile | null
   cloudMode: boolean
   onClose: () => void
@@ -314,7 +318,7 @@ function PlayerActionPopover({ player, seat, points, status, ping, myProfile, cl
 
         <div className="player-popover-stats">
           <div><span>POINTS</span><strong>{points}</strong></div>
-          <div><span>PING</span><strong><HudPing ping={ping} /></strong></div>
+          {ping && <div><span>PING</span><strong><HudPing ping={ping} /></strong></div>}
           {typeof player.chips === 'number' && <div><span>CHIPS</span><strong>◇ {player.chips.toLocaleString()}</strong></div>}
         </div>
 
@@ -464,7 +468,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     return () => window.clearTimeout(timer)
   }, [timeoutAuthority, isSpectator, state.status, turnLimit, secondsLeft, state.turn, turnStarted, effectiveStart, onAction])
 
-  // Ping / latency indicator: LOCAL for bot games, P2P ping/pong, or Cloud round-trip probes.
+  // Latency probes: skipped in local bot games, P2P ping/pong, or Cloud round-trip probes.
   const pingMode: 'local' | 'p2p' | 'cloud' = !isOnline ? 'local' : chatTransport ? 'p2p' : 'cloud'
   useEffect(() => {
     setPingMs(null)
@@ -485,19 +489,19 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   }, [pingMode, chatTransport, state.code])
 
   const cloudMode = Boolean(isOnline && !chatTransport)
-  const selfPing: PingDisplay = pingMode === 'local'
-    ? { text: 'LOCAL', tone: 'good', label: 'local mode' }
+  const selfPing: PingDisplay | null = pingMode === 'local'
+    ? null
     : disconnected
-      ? { text: 'OFFLINE', tone: 'bad', label: 'disconnected' }
+      ? { text: '--ms', tone: 'bad', label: 'disconnected' }
       : pingMs === null
         ? { text: '--ms', tone: 'idle', label: 'no response yet' }
         : latencyPing(pingMs)
-  const pingForSeat = (targetSeat: Seat): PingDisplay => {
-    if (pingMode === 'local') return { text: 'LOCAL', tone: 'good', label: 'local mode' }
+  const pingForSeat = (targetSeat: Seat): PingDisplay | null => {
+    if (pingMode === 'local') return null
     if (!isSpectator && targetSeat === seat) return selfPing
     const reported = state.playerPings?.[targetSeat]
     if (typeof reported === 'number' && Number.isFinite(reported)) return latencyPing(reported)
-    return disconnected ? selfPing : { text: '--ms', tone: 'idle', label: 'not reported yet' }
+    return { text: '--ms', tone: disconnected ? 'bad' : 'idle', label: disconnected ? 'disconnected' : 'not reported yet' }
   }
 
   useEffect(() => {

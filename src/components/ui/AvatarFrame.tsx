@@ -49,9 +49,10 @@ type Props = {
   active?: boolean
   glyphId?: string
   avatarUrl?: string
+  square?: boolean
 }
 
-export function AvatarFrame({ variant, className = 'h-16 w-16', active = false, glyphId, avatarUrl }: Props) {
+export function AvatarFrame({ variant, className = 'h-16 w-16', active = false, glyphId, avatarUrl, square = false }: Props) {
   const cyan = variant === 'cyan'
   const bright = cyan ? '#00e5ff' : '#c0c5ce'
   const deep = cyan ? '#07505c' : '#4a5058'
@@ -75,10 +76,10 @@ export function AvatarFrame({ variant, className = 'h-16 w-16', active = false, 
           <stop offset="0" stopColor={cyan ? '#0d3b46' : '#2c2f36'} />
           <stop offset="1" stopColor="#05080b" />
         </radialGradient>
-        <clipPath id={`${id}-clip`}><rect x="9" y="9" width="82" height="82" rx="7" /></clipPath>
+        <clipPath id={`${id}-clip`}><rect x="9" y="9" width="82" height="82" rx={square ? 0 : 7} /></clipPath>
       </defs>
 
-      <rect x="2" y="2" width="96" height="96" rx="10" fill={`url(#${id}-core)`} stroke={`url(#${id}-frame)`} strokeWidth="3" />
+      <rect x="2" y="2" width="96" height="96" rx={square ? 0 : 10} fill={`url(#${id}-core)`} stroke={`url(#${id}-frame)`} strokeWidth="3" />
       <path d="M8 24V8h16M76 8h16v16M92 76v16H76M24 92H8V76" fill="none" stroke={bright} strokeWidth="3" strokeLinecap="square" />
       <path d="M13 32 24 13h52l11 19v36L76 87H24L13 68Z" fill="none" stroke={bright} strokeOpacity="0.42" strokeWidth="1.4" />
 
@@ -110,7 +111,7 @@ export function AvatarFrame({ variant, className = 'h-16 w-16', active = false, 
         </g>
       )}
 
-      <circle className="avatar-ring" cx="50" cy="50" r="45" fill="none" stroke="#00e5ff" strokeWidth="2" strokeOpacity="0.55" />
+      {!square && <circle className="avatar-ring" cx="50" cy="50" r="45" fill="none" stroke="#00e5ff" strokeWidth="2" strokeOpacity="0.55" />}
     </svg>
   )
 }

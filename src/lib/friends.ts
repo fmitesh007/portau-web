@@ -38,6 +38,25 @@ export type RoomInvite = {
 
 const LOCAL_FRIENDS_KEY = 'portau.localFriends'
 
+export const FRIENDS_TABLE_MISSING_MESSAGE =
+  'Friends database not initialized. Run 003_friends.sql in Supabase SQL Editor.'
+
+type SupabaseErrorLike = { code?: string; message?: string; details?: string }
+
+export function isMissingFriendsTableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code = '', message = '', details = '' } = error as SupabaseErrorLike
+  const text = `${message} ${details}`.toLowerCase()
+  return code === 'PGRST205'
+    || code === '42P01'
+    || (text.includes('friendships') && (text.includes('schema cache') || text.includes('does not exist')))
+}
+
+const throwFriendsError = (error: unknown): never => {
+  if (isMissingFriendsTableError(error)) throw new Error(FRIENDS_TABLE_MISSING_MESSAGE)
+  throw error
+}
+
 export const cloudFriendsEnabled = (profile: Profile | null): profile is Profile =>
   Boolean(supabase && profile && !profile.isGuest)
 
@@ -106,7 +125,7 @@ export async function fetchFriends(profile: Profile): Promise<FriendSnapshot> {
     .from('friendships')
     .select('id,requester_id,addressee_id,status,created_at')
     .or(`requester_id.eq.${profile.id},addressee_id.eq.${profile.id}`)
-  if (error) throw error
+  if (error) throwFriendsError(error)
   const rows = (data ?? []) as FriendshipRow[]
   const otherIds = [...new Set(rows.map((row) => (row.requester_id === profile.id ? row.addressee_id : row.requester_id)))]
   const names = new Map<string, string>()
@@ -164,7 +183,10 @@ async function createOrAcceptFriendship(fromId: string, targetId: string): Promi
     .from('friendships')
     .select('id,requester_id,addressee_id,status')
     .or(`requester_id.eq.${fromId},addressee_id.eq.${fromId}`)
-  if (rowsError) throw new Error(`Could not check friendship: ${rowsError.message}`)
+  if (rowsError) {
+    if (isMissingFriendsTableError(rowsError)) throw new Error(FRIENDS_TABLE_MISSING_MESSAGE)
+    throw new Error(`Could not check friendship: ${rowsError.message}`)
+  }
   const existing = ((rows ?? []) as FriendshipRow[]).find((row) =>
     (row.requester_id === fromId && row.addressee_id === targetId)
     || (row.requester_id === targetId && row.addressee_id === fromId))
@@ -176,7 +198,10 @@ async function createOrAcceptFriendship(fromId: string, targetId: string): Promi
         .update({ status: 'accepted' })
         .eq('id', existing.id)
         .eq('addressee_id', fromId)
-      if (error) throw new Error(`Could not accept friend request: ${error.message}`)
+      if (error) {
+        if (isMissingFriendsTableError(error)) throw new Error(FRIENDS_TABLE_MISSING_MESSAGE)
+        throw new Error(`Could not accept friend request: ${error.message}`)
+      }
       return 'accepted'
     }
     throw new Error('Request already pending')
@@ -187,6 +212,7 @@ async function createOrAcceptFriendship(fromId: string, targetId: string): Promi
     status: 'pending',
   })
   if (error) {
+    if (isMissingFriendsTableError(error)) throw new Error(FRIENDS_TABLE_MISSING_MESSAGE)
     if (error.code === '23505') throw new Error('Request already pending')
     throw new Error(`Could not send friend request: ${error.message}`)
   }
@@ -208,7 +234,10 @@ export async function getFriendshipStatus(myId: string, targetId: string): Promi
     .from('friendships')
     .select('id,requester_id,addressee_id,status')
     .or(`requester_id.eq.${myId},addressee_id.eq.${myId}`)
-  if (error) throw new Error(`Could not check friendship: ${error.message}`)
+  if (error) {
+    if (isMissingFriendsTableError(error)) throw new Error(FRIENDS_TABLE_MISSING_MESSAGE)
+    throw new Error(`Could not check friendship: ${error.message}`)
+  }
   const existing = ((data ?? []) as FriendshipRow[]).find((row) =>
     (row.requester_id === myId && row.addressee_id === targetId)
     || (row.requester_id === targetId && row.addressee_id === myId))
@@ -225,7 +254,7 @@ export async function respondFriendRequest(profile: Profile, requestId: string, 
       .update({ status: 'accepted' })
       .eq('id', requestId)
       .eq('addressee_id', profile.id)
-    if (error) throw error
+    if (error) throwFriendsError(error)
     return
   }
   const { error } = await supabase
@@ -233,7 +262,7 @@ export async function respondFriendRequest(profile: Profile, requestId: string, 
     .delete()
     .eq('id', requestId)
     .eq('addressee_id', profile.id)
-  if (error) throw error
+  if (error) throwFriendsError(error)
 }
 
 export function subscribeFriendsPresence(

@@ -840,10 +840,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
             )}
             {profile ? (
               <button className="lobby-profile-pill" onClick={() => setShowProfile(true)} aria-label="Open profile" title="Open profile">
-                <AvatarFrame variant="cyan" className="h-10 w-10" glyphId={profile.glyphId} avatarUrl={profile.avatarUrl} />
+                <AvatarFrame square variant="cyan" className="h-10 w-10" glyphId={profile.glyphId} avatarUrl={profile.avatarUrl} />
                 <span className="lobby-profile-copy">
                   <span className="lobby-profile-name">{profile.username}</span>
-                  <span className="lobby-profile-chips">◇ {profile.chips.toLocaleString()} CHIPS</span>
+                  <span className="lobby-profile-chips">◇ {profile.chips.toLocaleString()}</span>
                 </span>
               </button>
             ) : (

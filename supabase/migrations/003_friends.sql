@@ -24,3 +24,5 @@ create policy "friendships_update_own" on public.friendships for update
 drop policy if exists "friendships_delete_own" on public.friendships;
 create policy "friendships_delete_own" on public.friendships for delete
   using (auth.uid() = requester_id or auth.uid() = addressee_id);
+
+notify pgrst, 'reload schema';
