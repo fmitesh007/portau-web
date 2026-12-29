@@ -14,6 +14,8 @@ type Props = {
   onTurnTimerChange: (value: boolean) => void
   sfxEnabled: boolean
   onSfxEnabledChange: (value: boolean) => void
+  chatToastsEnabled: boolean
+  onChatToastsEnabledChange: (value: boolean) => void
   onOpenProfile?: () => void
   onClose: () => void
   onLeave: () => void
@@ -55,7 +57,7 @@ const TABS: [Tab, string][] = [
   ['session', 'SESSION'],
 ]
 
-export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turnTimer, onTurnTimerChange, sfxEnabled, onSfxEnabledChange, onOpenProfile, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
+export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turnTimer, onTurnTimerChange, sfxEnabled, onSfxEnabledChange, chatToastsEnabled, onChatToastsEnabledChange, onOpenProfile, onClose, onLeave, profile, onProfileChange, onLogout, transportLabel }: Props) {
   const [tab, setTab] = useState<Tab>('how')
   const modeLabel = gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'
 
@@ -143,6 +145,17 @@ export function SettingsModal({ code, gameMode, dragOnly, onDragOnlyChange, turn
                   <span className="settings-toggle-state">{sfxEnabled ? 'ON' : 'OFF'}</span>
                 </button>
                 <p className="settings-hint">Play sci-fi UI sounds for turns, cards, trades, chat, and invites.</p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={chatToastsEnabled}
+                  className={`settings-toggle ${chatToastsEnabled ? 'is-on' : ''}`}
+                  onClick={() => onChatToastsEnabledChange(!chatToastsEnabled)}
+                >
+                  <span className="settings-key">CHAT TOASTS</span>
+                  <span className="settings-toggle-state">{chatToastsEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+                <p className="settings-hint">Show a small top-right alert when another player sends a chat message.</p>
               </section>
             )}
 

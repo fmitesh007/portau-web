@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { Profile } from '../../types/game'
 import { continueAsGuest, login, logout, register } from '../../lib/profile/auth'
+import { USERNAME_HINT } from '../../lib/profile/username'
 import { AvatarFrame } from '../ui/AvatarFrame'
 
 type Props = {
@@ -106,7 +107,8 @@ export function AuthModal({ profile, onProfileChange, onClose, onLogout, embedde
             <div className="auth-form">
               <label className="block">
                 <span className="field-label">USERNAME</span>
-                <input className="field-input" value={username} maxLength={16} autoCapitalize="none" onChange={(event) => setUsername(event.target.value)} placeholder="Your Tenno name" />
+                <input className="field-input" value={username} maxLength={30} autoCapitalize="none" autoComplete="username" onChange={(event) => setUsername(event.target.value)} placeholder="Your Tenno name" />
+                {tab === 'register' && <span className="field-hint">{USERNAME_HINT}</span>}
               </label>
               <label className="block">
                 <span className="field-label">PASSWORD</span>

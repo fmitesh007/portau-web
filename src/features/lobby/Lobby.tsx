@@ -98,6 +98,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const [dragOnly, setDragOnly] = useState(() => localStorage.getItem('portau.dragOnly') === 'true')
   const [turnTimer, setTurnTimer] = useState(() => localStorage.getItem('portau.turnTimer') !== 'false')
   const [soundOn, setSoundOn] = useState(() => isSfxEnabled())
+  const [chatToasts, setChatToasts] = useState(() => localStorage.getItem('portau.chatToasts') !== 'false')
   const [adState, setAdState] = useState({ claims: 0, cooldownUntil: 0 })
   const [room, setRoom] = useState<RoomState | null>(null)
   const [copied, setCopied] = useState(false)
@@ -158,6 +159,11 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   const setSoundPref = (value: boolean) => {
     setSoundOn(value)
     setSfxEnabled(value)
+  }
+
+  const setChatToastsPref = (value: boolean) => {
+    setChatToasts(value)
+    localStorage.setItem('portau.chatToasts', String(value))
   }
 
   const clearQueue = () => {
@@ -400,6 +406,43 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
     }
   }
 
+  const kickFromLobby = async (action: Extract<GameAction, { type: 'kickPlayer' | 'kickSpectator' }>) => {
+    const current = roomRef.current
+    const session = mySessionRef.current
+    if (!current || !session?.isHost || current.status !== 'waiting') return
+    setBusy(true)
+    setError('')
+    try {
+      if (p2pRef.current) {
+        p2pRef.current.dispatch(action)
+        return
+      }
+      let base = current
+      let next = applyAction(base, action)
+      if (next === base) return
+      let saved = await saveRoom(next, base.revision)
+      if (!saved) {
+        const fresh = await fetchRoom(base.code)
+        if (!fresh) throw new Error(ROOM_NOT_FOUND)
+        base = fresh
+        next = applyAction(base, action)
+        if (next === base) {
+          roomRef.current = fresh
+          setRoom(fresh)
+          return
+        }
+        saved = await saveRoom(next, base.revision)
+        if (!saved) throw new Error('Room changed while removing player. Try again.')
+      }
+      roomRef.current = next
+      setRoom(next)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove player')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const toggleReady = async (ready: boolean) => {
     const current = roomRef.current
     const session = mySessionRef.current
@@ -631,7 +674,36 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
   useEffect(() => {
     if (screen !== 'waiting' || !mySession) return
     started.current = false
+    const onKicked = () => {
+      started.current = true
+      unsubscribe.current?.()
+      unsubscribe.current = null
+      if (!cloudMode) {
+        p2pRef.current?.close()
+        p2pRef.current = null
+      }
+      mySessionRef.current = null
+      setMySession(null)
+      roomRef.current = null
+      setRoom(null)
+      setBusy(false)
+      setCustomTab('join')
+      setScreen('custom')
+      setError('Removed from the room by the host')
+    }
     const onIncoming = (incoming: RoomState) => {
+      if (started.current) return
+      if (incoming.status === 'waiting') {
+        if (mySession.role === 'spectator' && mySession.spectatorId) {
+          if (!(incoming.spectators ?? []).some((item) => item.id === mySession.spectatorId)) { onKicked(); return }
+        } else if (mySession.role === 'player' && mySession.seat > 0) {
+          const seated = incoming.players[mySession.seat]
+          const stillSeated = Boolean(seated?.name)
+            && seated.name === mySession.name
+            && (!seated.profileId || seated.profileId === mySession.playerId)
+          if (!stillSeated) { onKicked(); return }
+        }
+      }
       roomRef.current = incoming
       setRoom(incoming)
       if (started.current || (incoming.status !== 'playing' && incoming.status !== 'finished')) return
@@ -1007,7 +1079,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
               {!profile && (
                 <label className="block">
                   <span className="field-label">TENNO NAME</span>
-                  <input className="field-input" value={name} maxLength={16} onChange={(event) => setName(event.target.value)} placeholder="Enter username" />
+                  <input className="field-input" value={name} maxLength={30} onChange={(event) => setName(event.target.value)} placeholder="Enter username" />
                 </label>
               )}
               {customTab === 'create' && (
@@ -1090,6 +1162,18 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
                       ) : (
                         <span className="lobby-ready-badge is-not-ready">NOT READY</span>
                       )}
+                      {isHost && seat > 0 && player.name && !player.isBot && (
+                        <button
+                          type="button"
+                          className="lobby-kick-button"
+                          disabled={busy}
+                          onClick={() => void kickFromLobby({ type: 'kickPlayer', seat: 0, target: seat as Seat })}
+                          aria-label={`Kick ${player.name} from lobby`}
+                          title={`Kick ${player.name}`}
+                        >
+                          KICK
+                        </button>
+                      )}
                     </div>
                   )
                 })}
@@ -1103,6 +1187,18 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
                     <span key={item.id} className="lobby-spectator-chip">
                       <AvatarFrame variant="silver" className="h-5 w-5" glyphId={item.glyphId} avatarUrl={item.avatarUrl} />
                       {item.name}
+                      {isHost && (
+                        <button
+                          type="button"
+                          className="lobby-spectator-kick"
+                          disabled={busy}
+                          onClick={() => void kickFromLobby({ type: 'kickSpectator', seat: 0, id: item.id })}
+                          aria-label={`Kick ${item.name} from lobby`}
+                          title={`Kick ${item.name}`}
+                        >
+                          ×
+                        </button>
+                      )}
                     </span>
                   ))}
                 </div>
@@ -1233,6 +1329,8 @@ export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPe
           onTurnTimerChange={setTurnTimerPref}
           sfxEnabled={soundOn}
           onSfxEnabledChange={setSoundPref}
+          chatToastsEnabled={chatToasts}
+          onChatToastsEnabledChange={setChatToastsPref}
           onOpenProfile={profile ? () => { setShowSettings(false); setShowProfile(true) } : undefined}
           onClose={() => setShowSettings(false)}
           onLeave={() => { setShowSettings(false); if (screen === 'waiting') void leaveWaiting() }}

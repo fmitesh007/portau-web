@@ -528,12 +528,15 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const [dragOnly, setDragOnly] = useState(() => localStorage.getItem('portau.dragOnly') === 'true')
   const [turnTimer, setTurnTimer] = useState(() => localStorage.getItem('portau.turnTimer') !== 'false')
   const [soundOn, setSoundOn] = useState(() => isSfxEnabled())
+  const [chatToasts, setChatToasts] = useState(() => localStorage.getItem('portau.chatToasts') !== 'false')
   const [friendSnapshot, setFriendSnapshot] = useState<FriendSnapshot>(EMPTY_FRIENDS)
   const [friendBusyKey, setFriendBusyKey] = useState<string | null>(null)
   const [friendError, setFriendError] = useState('')
   const [friendVersion, setFriendVersion] = useState(0)
   const [discardInvalid, setDiscardInvalid] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
+  const [chatToast, setChatToast] = useState<ChatMessage | null>(null)
+  const chatToastTimer = useRef<number | undefined>(undefined)
   const [rosterOpen, setRosterOpen] = useState(false)
   const [selectedSeat, setSelectedSeat] = useState<Seat | null>(null)
   const [seenChat, setSeenChat] = useState(() => initialChat?.length ?? 0)
@@ -647,7 +650,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     }
   }, [state, seat, isSpectator])
 
-  // Chat chime only for new messages from someone else (own sends stay silent).
+  // Chat chime + toast only for new messages from someone else (own sends stay silent).
   const seenChatIdsRef = useRef<Set<string> | null>(null)
   useEffect(() => {
     if (seenChatIdsRef.current === null) {
@@ -655,14 +658,31 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
       return
     }
     const seen = seenChatIdsRef.current
-    let incoming = false
+    let incoming: ChatMessage | null = null
     for (const message of chatMessages) {
       if (seen.has(message.id)) continue
       seen.add(message.id)
-      if (message.senderId !== playerId) incoming = true
+      if (message.senderId !== playerId) incoming = message
     }
-    if (incoming) sfx.chatMessage()
-  }, [chatMessages, playerId])
+    if (incoming) {
+      sfx.chatMessage()
+      if (chatToasts) {
+        setChatToast(incoming)
+        if (chatToastTimer.current !== undefined) window.clearTimeout(chatToastTimer.current)
+        chatToastTimer.current = window.setTimeout(() => setChatToast(null), 4000)
+      }
+    }
+  }, [chatMessages, playerId, chatToasts])
+
+  useEffect(() => {
+    if (chatToasts) return
+    if (chatToastTimer.current !== undefined) window.clearTimeout(chatToastTimer.current)
+    setChatToast(null)
+  }, [chatToasts])
+
+  useEffect(() => () => {
+    if (chatToastTimer.current !== undefined) window.clearTimeout(chatToastTimer.current)
+  }, [])
 
   const refreshFriendsNow = async () => {
     if (!profile || !cloudFriendsEnabled(profile)) return
@@ -973,6 +993,11 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     setSfxEnabled(value)
   }
 
+  const setChatToastsPref = (value: boolean) => {
+    setChatToasts(value)
+    localStorage.setItem('portau.chatToasts', String(value))
+  }
+
   const startPointerDrag = (event: ReactPointerEvent<HTMLDivElement>, cardId: string) => {
     if (!canAct || event.button !== 0) return
     pointerStart.current = { cardId, startX: event.clientX, startY: event.clientY, moved: false }
@@ -1025,37 +1050,64 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
     <main className="table-root">
       <TableEnvironment />
 
-      {currentFriendRequest && (
-        <div className="friend-request-stack" role="status" aria-live="polite">
-          <div className="friend-request-banner">
-            <div className="friend-request-copy">
-              <p className="friend-request-title">FRIEND REQUEST: <strong>{currentFriendRequest.username}</strong></p>
-              {incomingRequests.length > 1 && (
-                <span className="friend-request-more">+{incomingRequests.length - 1} MORE</span>
-              )}
+      <div className="hud-toast-stack">
+        {currentFriendRequest && (
+          <div className="friend-request-stack" role="status" aria-live="polite">
+            <div className="friend-request-banner">
+              <div className="friend-request-copy">
+                <p className="friend-request-title">FRIEND REQUEST: <strong>{currentFriendRequest.username}</strong></p>
+                {incomingRequests.length > 1 && (
+                  <span className="friend-request-more">+{incomingRequests.length - 1} MORE</span>
+                )}
+              </div>
+              <div className="friend-request-actions">
+                <button
+                  type="button"
+                  className="friend-request-btn is-accept"
+                  disabled={friendBusyKey === `req:${currentFriendRequest.id}`}
+                  onClick={() => void handleFriendResponse(currentFriendRequest.id, true)}
+                >
+                  {friendBusyKey === `req:${currentFriendRequest.id}` ? '...' : 'ACCEPT'}
+                </button>
+                <button
+                  type="button"
+                  className="friend-request-btn is-decline"
+                  disabled={friendBusyKey === `req:${currentFriendRequest.id}`}
+                  onClick={() => void handleFriendResponse(currentFriendRequest.id, false)}
+                >
+                  DECLINE
+                </button>
+              </div>
             </div>
-            <div className="friend-request-actions">
-              <button
-                type="button"
-                className="friend-request-btn is-accept"
-                disabled={friendBusyKey === `req:${currentFriendRequest.id}`}
-                onClick={() => void handleFriendResponse(currentFriendRequest.id, true)}
-              >
-                {friendBusyKey === `req:${currentFriendRequest.id}` ? '...' : 'ACCEPT'}
-              </button>
-              <button
-                type="button"
-                className="friend-request-btn is-decline"
-                disabled={friendBusyKey === `req:${currentFriendRequest.id}`}
-                onClick={() => void handleFriendResponse(currentFriendRequest.id, false)}
-              >
-                DECLINE
-              </button>
-            </div>
+            {friendError && <p className="friend-request-error" role="alert">{friendError}</p>}
           </div>
-          {friendError && <p className="friend-request-error" role="alert">{friendError}</p>}
-        </div>
-      )}
+        )}
+        <AnimatePresence initial={false}>
+          {chatToast && chatToasts && (
+            <motion.div
+              key={chatToast.id}
+              initial={{ opacity: 0, x: 18, y: -4 }}
+              animate={{ opacity: 1, x: 0, y: 0 }}
+              exit={{ opacity: 0, x: 16 }}
+              transition={{ duration: 0.18 }}
+              className="chat-toast"
+              role="status"
+              aria-live="polite"
+            >
+              {chatToast.glyphId && (
+                <AvatarFrame variant={chatToast.role === 'spectator' ? 'silver' : 'cyan'} className="chat-toast-avatar" glyphId={chatToast.glyphId} />
+              )}
+              <div className="chat-toast-copy">
+                <p className="chat-toast-meta">
+                  <span className="chat-toast-name">{chatToast.name}</span>
+                  <span className="chat-toast-tag">{chatToast.role === 'spectator' ? 'SPECTATOR' : `P${(chatToast.seat ?? 0) + 1}`}</span>
+                </p>
+                <p className="chat-toast-text">{chatToast.text}</p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
 
       {!isSpectator && (
         <PlayerHud
@@ -1529,6 +1581,8 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             onTurnTimerChange={setTurnTimerPref}
             sfxEnabled={soundOn}
             onSfxEnabledChange={setSoundPref}
+            chatToastsEnabled={chatToasts}
+            onChatToastsEnabledChange={setChatToastsPref}
             onOpenProfile={() => { setShowSettings(false); setShowProfile(true) }}
           />
         )}

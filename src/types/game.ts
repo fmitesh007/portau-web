@@ -133,6 +133,8 @@ export type GameAction =
   | { type: 'joinP2P'; seat: Seat; name: string; profileId?: string; glyphId?: string; avatarUrl?: string; chips: number; bet?: number }
   | { type: 'joinSpectator'; spectator: Spectator }
   | { type: 'leaveSpectator'; id: string }
+  | { type: 'kickPlayer'; seat: Seat; target: Seat }
+  | { type: 'kickSpectator'; seat: Seat; id: string }
   | { type: 'play'; seat: Seat; cardId: string; slot: number }
   | { type: 'trade'; seat: Seat; cardId: string }
   | { type: 'tradeAll'; seat: Seat }

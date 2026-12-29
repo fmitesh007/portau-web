@@ -297,6 +297,34 @@ export function applyAction(state: RoomState, action: GameAction): RoomState {
     return next
   }
 
+  if (action.type === 'kickPlayer') {
+    if (state.status !== 'waiting' || action.seat !== 0 || !state.players[0]?.name) return state
+    const target = state.players[action.target]
+    if (action.target === 0 || !target || !target.name || target.isBot) return state
+    const next = clone(state)
+    Object.assign(next.players[action.target], {
+      name: '',
+      profileId: undefined,
+      glyphId: undefined,
+      avatarUrl: undefined,
+      isBot: false,
+      chips: Math.max(STARTING_CHIPS, bet),
+    })
+    next.ready = Array.from({ length: next.players.length }, (_, index) => next.ready?.[index] ?? false)
+    next.ready[action.target] = false
+    next.revision++
+    return next
+  }
+
+  if (action.type === 'kickSpectator') {
+    if (state.status !== 'waiting' || action.seat !== 0 || !state.players[0]?.name) return state
+    if (!(state.spectators ?? []).some((item) => item.id === action.id)) return state
+    const next = clone(state)
+    next.spectators = next.spectators.filter((item) => item.id !== action.id)
+    next.revision++
+    return next
+  }
+
   if (action.type === 'setReady') {
     if (state.status !== 'waiting') return state
     const seat = action.seat

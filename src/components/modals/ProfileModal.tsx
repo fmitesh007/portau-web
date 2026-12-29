@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import type { Profile } from '../../types/game'
 import { changePassword, logout, updateUsername } from '../../lib/profile/auth'
+import { USERNAME_HINT } from '../../lib/profile/username'
 import { AvatarFrame } from '../ui/AvatarFrame'
 import { AvatarGlyphPicker } from '../ui/AvatarGlyphPicker'
 import { AuthModal } from './AuthModal'
@@ -120,12 +121,13 @@ export function ProfileModal({ profile, onClose, onProfileChange, onOpenStore, o
               <input
                 className="field-input"
                 value={username}
-                minLength={3}
-                maxLength={20}
+                maxLength={30}
                 autoCapitalize="none"
+                autoComplete="username"
                 onChange={(event) => setUsername(event.target.value)}
-                placeholder="3–20 characters"
+                placeholder="Your Tenno name"
               />
+              <span className="field-hint">{USERNAME_HINT}</span>
             </label>
             <button className="store-button" disabled={busy} onClick={() => void saveUsername()}>SAVE USERNAME</button>
           </section>

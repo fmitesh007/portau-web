@@ -1,6 +1,7 @@
 import type { Profile } from '../../types/game'
 import { STARTING_CHIPS } from '../game/cards'
 import { supabase } from '../network/supabase'
+import { validateUsername } from './username'
 
 const GUEST_KEY = 'portau.profile.guest'
 const CURRENT_KEY = 'portau.currentUser'
@@ -18,6 +19,22 @@ type LocalAccount = {
 }
 
 const emailFor = (username: string) => `${username.trim().toLowerCase()}@portau.local`
+const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&')
+const isUniqueViolation = (error: unknown): boolean =>
+  Boolean(error && typeof error === 'object' && (error as { code?: string }).code === '23505')
+
+async function cloudUsernameTaken(name: string, excludeId?: string): Promise<boolean> {
+  if (!supabase) return false
+  let query = supabase
+    .from('profiles')
+    .select('id,username')
+    .ilike('username', escapeLike(name))
+  if (excludeId) query = query.neq('id', excludeId)
+  const { data, error } = await query.limit(20)
+  if (error) throw error
+  const lower = name.toLowerCase()
+  return ((data ?? []) as { id: string; username: string }[]).some((row) => row.username.toLowerCase() === lower)
+}
 
 function guestProfile(username: string): Profile {
   return {
@@ -108,13 +125,12 @@ export async function loadProfile(): Promise<Profile | null> {
 }
 
 export async function register(username: string, password: string): Promise<Profile> {
-  const name = username.trim()
-  if (!name) throw new Error('Enter a username')
+  const name = validateUsername(username)
   if (password.length < 6) throw new Error('Password must be at least 6 characters')
   const lower = name.toLowerCase()
   if (!supabase) {
     const accounts = readAccounts()
-    if (accounts[lower]) throw new Error('Account already exists')
+    if (accounts[lower]) throw new Error('Username already taken')
     const id = `local-${lower}`
     const account: LocalAccount = {
       id,
@@ -129,6 +145,7 @@ export async function register(username: string, password: string): Promise<Prof
     await saveProfile(profile)
     return profile
   }
+  if (await cloudUsernameTaken(name)) throw new Error('Username already taken')
   const { data, error } = await supabase.auth.signUp({ email: emailFor(name), password })
   if (error) throw error
   if (!data.user) throw new Error('Could not create the account')
@@ -171,21 +188,14 @@ export async function login(username: string, password: string): Promise<Profile
 }
 
 export async function updateUsername(profile: Profile, newUsername: string): Promise<Profile> {
-  const name = newUsername.trim()
-  if (name.length < 3 || name.length > 20) throw new Error('Username must be 3–20 characters')
+  const name = validateUsername(newUsername)
   if (supabase && !profile.isGuest) {
-    const { data: taken, error: checkError } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('username', name)
-      .neq('id', profile.id)
-      .maybeSingle()
-    if (checkError) throw checkError
-    if (taken) throw new Error('Username already taken')
+    if (await cloudUsernameTaken(name, profile.id)) throw new Error('Username already taken')
     const { error } = await supabase
       .from('profiles')
       .update({ username: name, updated_at: new Date().toISOString() })
       .eq('id', profile.id)
+    if (isUniqueViolation(error)) throw new Error('Username already taken')
     if (error) throw error
     return { ...profile, username: name }
   }
@@ -243,7 +253,9 @@ export async function changePassword(profile: Profile, currentPassword: string, 
 // await supabase.auth.resetPasswordForEmail(email)
 
 export async function continueAsGuest(username: string): Promise<Profile> {
-  const profile = guestProfile(username.trim() || 'TENNO')
+  const name = validateUsername(username.trim() || 'TENNO')
+  if (readAccounts()[name.toLowerCase()]) throw new Error('Username already taken')
+  const profile = guestProfile(name)
   await saveProfile(profile)
   return profile
 }
@@ -285,6 +297,7 @@ export async function saveProfile(profile: Profile): Promise<Profile> {
       avatar_url: profile.avatarUrl ?? null,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'id' })
+  if (isUniqueViolation(error)) throw new Error('Username already taken')
   if (error) throw error
   return profile
 }
