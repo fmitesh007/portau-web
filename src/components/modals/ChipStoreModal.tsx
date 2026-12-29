@@ -74,17 +74,14 @@ export function ChipStoreModal({ balance, adState, onClose, onGrant, onAdClaimed
       <motion.div
         initial={{ scale: 0.94, y: 24 }}
         animate={{ scale: 1, y: 0 }}
-        className="store-panel relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden"
+        className="store-panel tau-market relative flex flex-col overflow-hidden"
       >
-        <header className="store-header">
-          <div>
+        <header className="store-header tau-market-header">
+          <div className="tau-market-title-row">
             <p className="store-title">TAU MARKET</p>
-            <p className="store-subtitle">CHIPS & SUPPLY CACHE</p>
-          </div>
-          <div className="flex items-center gap-3">
             <span className="store-balance">◇ {balance.toLocaleString()} CHIPS</span>
-            <button className="store-close" onClick={onClose} aria-label="Close store">✕</button>
           </div>
+          <button className="store-close" onClick={onClose} aria-label="Close store">✕</button>
         </header>
 
         <div className="store-body">
@@ -116,8 +113,8 @@ export function ChipStoreModal({ balance, adState, onClose, onGrant, onAdClaimed
                     <span className={`store-status ${adReady ? 'is-ready' : ''}`}>{adStatus}</span>
                     <span className="font-rajdhani text-[11px] tracking-widest text-white/30">{adState.claims}/{AD_DAILY_LIMIT} CLAIMED</span>
                   </div>
-                  <button className="store-button mt-5" disabled={!adReady} onClick={() => setShowAd(true)}>
-                    [ ▶ WATCH AD — EARN 5,000 ]
+                  <button className="store-button store-card-button mt-5" disabled={!adReady} onClick={() => setShowAd(true)}>
+                    ▶ WATCH AD
                   </button>
                 </motion.article>
 
@@ -146,7 +143,7 @@ export function ChipStoreModal({ balance, adState, onClose, onGrant, onAdClaimed
                       <p className="mt-1 font-rajdhani text-lg font-bold tracking-widest text-cyan-200">◇ {pack.chips.toLocaleString()} CHIPS</p>
                       <p className="mt-2 min-h-[3rem] font-rajdhani text-xs leading-relaxed tracking-wide text-white/45">{pack.description}</p>
                       <p className="mt-2 font-rajdhani text-sm font-bold tracking-widest text-amber-200/80">{pack.price}</p>
-                      <button className="store-button mt-3 w-full" onClick={() => setPendingPack(pack)}>[ PURCHASE ]</button>
+                      <button className="store-button store-card-button mt-3 w-full" onClick={() => setPendingPack(pack)}>PURCHASE</button>
                     </article>
                   ))}
                 </div>

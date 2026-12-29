@@ -1874,3 +1874,382 @@ input:-webkit-autofill:focus {
   .profile-avatar { width: 48px; height: 48px; }
   .profile-body { padding: 0.75rem 0.85rem 0.9rem; }
 }
+
+/* Tau Market layout: wide two-pane store with readable cards */
+.store-panel.tau-market {
+  width: min(94vw, 780px);
+  max-width: 780px;
+  max-height: 90dvh;
+}
+.tau-market .store-header {
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+}
+.tau-market-title-row {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.85rem;
+}
+.tau-market .store-title {
+  font-size: clamp(1.1rem, 3.4vw, 1.5rem);
+  line-height: 1.1;
+}
+.tau-market .store-balance {
+  font-size: clamp(0.74rem, 2.2vw, 0.95rem);
+  white-space: nowrap;
+}
+.tau-market .store-close { flex: none; }
+.tau-market .store-body {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.tau-market .store-tabs {
+  width: 160px;
+  padding: 0.75rem;
+  gap: 0.4rem;
+  overflow-y: auto;
+}
+.tau-market .store-tab {
+  white-space: normal;
+  line-height: 1.25;
+  text-align: left;
+}
+.tau-market .store-content {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.75rem 1rem;
+}
+.tau-market .store-grid,
+.tau-market .pack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.tau-market .store-feature,
+.tau-market .store-note,
+.tau-market .store-card {
+  min-width: 190px;
+  padding: 12px;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.tau-market .store-card h3 {
+  font-size: 0.82rem;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.tau-market .store-feature h3 {
+  font-size: 1.05rem;
+  line-height: 1.25;
+  letter-spacing: 0.08em;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.tau-market .store-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .store-panel.tau-market {
+    width: min(96vw, 780px);
+    max-width: 780px;
+    max-height: 92dvh;
+    overflow-y: auto;
+  }
+  .tau-market .store-header { padding: 0.5rem 0.65rem; }
+  .tau-market .store-title { font-size: 1rem; }
+  .tau-market .store-balance { font-size: 0.7rem; }
+  .tau-market .store-body {
+    grid-template-columns: 150px minmax(0, 1fr);
+    overflow: visible;
+  }
+  .tau-market .store-tabs {
+    width: 150px;
+    padding: 0.5rem;
+    gap: 0.35rem;
+  }
+  .tau-market .store-tab {
+    min-height: 30px;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.6rem;
+  }
+  .tau-market .store-content {
+    padding: 0.6rem 0.75rem;
+    overflow-y: visible;
+    overflow-x: auto;
+  }
+  .tau-market .store-grid,
+  .tau-market .pack-grid {
+    grid-template-columns: repeat(2, minmax(185px, 1fr));
+    gap: 10px;
+  }
+  .tau-market .store-feature,
+  .tau-market .store-note,
+  .tau-market .store-card {
+    min-width: 185px;
+    padding: 10px;
+  }
+  .tau-market .store-button { height: 34px; min-height: 34px; }
+}
+
+/* Latency / ping HUD */
+.ping-hud {
+  margin-top: -0.05rem;
+  font-family: var(--font-rajdhani);
+  font-size: clamp(0.6rem, 1.5vh, 0.72rem);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-shadow: 0 0 8px currentColor;
+}
+.ping-hud.is-good { color: #8ff7e4; }
+.ping-hud.is-mid { color: #ffd166; }
+.ping-hud.is-bad { color: #ff6b5e; }
+
+/* Lobby search presence + friends header controls */
+.search-presence {
+  margin-top: 0.35rem;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid rgba(0, 216, 255, 0.25);
+  background: rgba(0, 40, 52, 0.35);
+  display: inline-block;
+}
+.lobby-friends-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.friends-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ff5c4f;
+  color: #fff;
+  font-family: var(--font-rajdhani);
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 8px rgba(255, 92, 79, 0.7);
+}
+.lobby-invite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+}
+
+/* Friends modal */
+.friends-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(94vw, 500px);
+  max-height: 90dvh;
+  overflow: hidden;
+  border: 1px solid #65717a;
+  background: linear-gradient(165deg, rgba(20, 27, 33, 0.98), rgba(5, 9, 12, 0.99));
+  box-shadow:
+    0 0 0 1px rgba(0, 216, 255, 0.22),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04),
+    inset 0 0 60px rgba(0, 60, 80, 0.14),
+    0 30px 80px rgba(0, 0, 0, 0.85);
+  color: #eafcff;
+  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
+}
+.friends-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.95rem 1.1rem;
+  border-bottom: 1px solid rgba(0, 216, 255, 0.22);
+  background: linear-gradient(180deg, rgba(0, 60, 75, 0.32), transparent);
+}
+.friends-title {
+  font-family: var(--font-chakra);
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #eafcff;
+  text-shadow: 0 0 14px rgba(0, 216, 255, 0.55);
+}
+.friends-subtitle {
+  margin-top: 0.12rem;
+  font-family: var(--font-rajdhani);
+  font-size: 0.62rem;
+  letter-spacing: 0.28em;
+  color: rgba(191, 246, 255, 0.55);
+}
+.friends-body {
+  display: grid;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.9rem 1.1rem 1.1rem;
+}
+.friends-note {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid rgba(255, 190, 92, 0.35);
+  background: rgba(120, 80, 15, 0.18);
+  font-family: var(--font-rajdhani);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  color: #ffe0a8;
+}
+.friends-note strong { color: #fff3d6; letter-spacing: 0.1em; }
+.friends-section {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+.friends-section .store-section-title { margin: 0; }
+.friends-add-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.friends-add-row .field-input { flex: 1; min-width: 0; }
+.friends-add-row .store-button { flex: none; white-space: nowrap; }
+.friends-list { display: grid; gap: 0.4rem; }
+.friends-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(8, 14, 18, 0.6);
+}
+.friends-identity { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.friends-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: #55616a;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.friends-status-dot.is-online { background: #5dffb0; box-shadow: 0 0 8px rgba(93, 255, 176, 0.75); }
+.friends-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-chakra);
+  font-size: 0.76rem;
+  letter-spacing: 0.08em;
+  color: #eafcff;
+}
+.friends-status {
+  font-family: var(--font-rajdhani);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.4);
+}
+.friends-status.is-online { color: #8ff7e4; }
+.friends-row-actions { display: flex; gap: 0.35rem; flex: none; }
+.friends-row-actions .store-button, .friends-row-actions .ghost-button, .friends-invite-button { padding: 0.3rem 0.55rem; font-size: 0.58rem; min-height: 30px; }
+.friends-empty {
+  margin: 0;
+  font-family: var(--font-rajdhani);
+  font-size: 0.76rem;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+/* Incoming room invite toast */
+.invite-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(2, 4, 6, 0.78);
+  backdrop-filter: blur(5px);
+}
+.invite-toast {
+  width: min(92vw, 400px);
+  padding: 1.1rem 1.2rem;
+  border: 1px solid #00d8ff;
+  background: linear-gradient(165deg, rgba(18, 30, 38, 0.98), rgba(4, 8, 11, 0.99));
+  box-shadow: 0 0 0 1px rgba(0, 216, 255, 0.28), 0 0 34px rgba(0, 216, 255, 0.22), 0 24px 60px rgba(0, 0, 0, 0.85);
+  text-align: center;
+}
+.invite-kicker {
+  font-family: var(--font-rajdhani);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.32em;
+  color: #8ff7e4;
+}
+.invite-copy {
+  margin-top: 0.55rem;
+  font-family: var(--font-rajdhani);
+  font-size: 1rem;
+  letter-spacing: 0.04em;
+  color: #eafcff;
+}
+.invite-copy strong { color: #bff7ff; letter-spacing: 0.08em; }
+.invite-meta {
+  margin-top: 0.4rem;
+  font-family: var(--font-rajdhani);
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.5);
+}
+.invite-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+}
+.invite-actions .action-button, .invite-actions .ghost-button { min-width: 110px; }
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .search-presence { margin-top: 0.2rem; padding: 0.12rem 0.4rem; font-size: 0.62rem; }
+  .lobby-friends-button { padding: 0.25rem 0.45rem; font-size: 0.55rem; min-height: 26px; }
+  .lobby-invite-actions .ghost-button { padding: 0.2rem 0.4rem; font-size: 0.55rem; }
+  .friends-panel { max-height: 94dvh; width: min(96vw, 500px); }
+  .friends-header { padding: 0.5rem 0.75rem; }
+  .friends-title { font-size: 0.95rem; }
+  .friends-body { padding: 0.5rem 0.75rem 0.75rem; gap: 0.5rem; }
+  .friends-section { padding: 0.5rem; gap: 0.35rem; }
+  .friends-note { font-size: 0.64rem; padding: 0.3rem 0.45rem; }
+  .friends-row { padding: 0.3rem 0.4rem; }
+  .friends-row-actions .store-button, .friends-row-actions .ghost-button, .friends-invite-button { min-height: 26px; padding: 0.2rem 0.4rem; }
+  .friends-add-row .store-button, .friends-add-row .field-input { min-height: 32px; font-size: 0.68rem; }
+  .invite-toast { padding: 0.75rem 0.9rem; }
+  .invite-actions { margin-top: 0.55rem; }
+  .invite-actions .action-button, .invite-actions .ghost-button { min-height: 32px; font-size: 0.62rem; }
+  .ping-hud { font-size: 0.58rem; }
+}

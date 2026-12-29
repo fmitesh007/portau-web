@@ -144,6 +144,7 @@ export interface GameTransport {
   recentChat?: ChatMessage[]
   onState: (handler: (state: RoomState) => void) => (() => void) | void
   onChat?: (handler: (msg: ChatMessage) => void) => (() => void) | void
+  onPing?: (handler: (ms: number | null) => void) => (() => void) | void
   onDisconnect: (handler: () => void) => void
   close: () => void
 }

@@ -1,0 +1,268 @@
+import type { GameMode, Profile } from '../types/game'
+import { supabase } from './network/supabase'
+
+export type FriendStatus = 'lobby' | 'in_game' | 'searching'
+
+export type Friend = {
+  id: string
+  profileId: string
+  username: string
+  status?: FriendStatus
+}
+
+export type IncomingRequest = {
+  id: string
+  profileId: string
+  username: string
+  createdAt: string
+}
+
+export type FriendSnapshot = {
+  friends: Friend[]
+  incoming: IncomingRequest[]
+  outgoing: number
+}
+
+export type LocalFriend = { id: string; username: string }
+
+export type RoomInvite = {
+  type: 'room-invite'
+  fromName: string
+  code: string
+  gameMode: GameMode
+  playerCount: number
+  bet: number
+}
+
+const LOCAL_FRIENDS_KEY = 'portau.localFriends'
+
+export const cloudFriendsEnabled = (profile: Profile | null): profile is Profile =>
+  Boolean(supabase && profile && !profile.isGuest)
+
+export function readLocalFriends(): LocalFriend[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_FRIENDS_KEY)
+    const parsed = raw ? JSON.parse(raw) as unknown : []
+    if (!Array.isArray(parsed)) return []
+    return parsed.flatMap((item): LocalFriend[] => {
+      if (typeof item === 'string') return [{ id: `local-${item.toLowerCase()}`, username: item }]
+      if (!item || typeof item !== 'object') return []
+      const value = item as Partial<LocalFriend>
+      if (typeof value.username !== 'string' || !value.username.trim()) return []
+      return [{ id: typeof value.id === 'string' ? value.id : `local-${value.username.toLowerCase()}`, username: value.username }]
+    })
+  } catch {
+    return []
+  }
+}
+
+function writeLocalFriends(friends: LocalFriend[]): void {
+  localStorage.setItem(LOCAL_FRIENDS_KEY, JSON.stringify(friends))
+}
+
+function addLocalFriend(profile: Profile | null, username: string): void {
+  const name = username.trim()
+  if (!name) throw new Error('Enter a username')
+  if (profile && name.toLowerCase() === profile.username.toLowerCase()) throw new Error("That's you, Tenno")
+  const friends = readLocalFriends()
+  if (friends.some((friend) => friend.username.toLowerCase() === name.toLowerCase())) {
+    throw new Error('Already in your local friends list')
+  }
+  writeLocalFriends([...friends, { id: `local-${name.toLowerCase()}-${Date.now()}`, username: name }])
+}
+
+export function removeLocalFriend(id: string): LocalFriend[] {
+  const next = readLocalFriends().filter((friend) => friend.id !== id)
+  writeLocalFriends(next)
+  return next
+}
+
+type FriendshipRow = {
+  id: string
+  requester_id: string
+  addressee_id: string
+  status: 'pending' | 'accepted'
+  created_at: string
+}
+
+export async function fetchFriends(profile: Profile): Promise<FriendSnapshot> {
+  if (!cloudFriendsEnabled(profile) || !supabase) {
+    return {
+      friends: readLocalFriends().map((friend) => ({ id: friend.id, profileId: friend.id, username: friend.username })),
+      incoming: [],
+      outgoing: 0,
+    }
+  }
+  const { data, error } = await supabase
+    .from('friendships')
+    .select('id,requester_id,addressee_id,status,created_at')
+    .or(`requester_id.eq.${profile.id},addressee_id.eq.${profile.id}`)
+  if (error) throw error
+  const rows = (data ?? []) as FriendshipRow[]
+  const otherIds = [...new Set(rows.map((row) => (row.requester_id === profile.id ? row.addressee_id : row.requester_id)))]
+  const names = new Map<string, string>()
+  if (otherIds.length) {
+    const { data: profiles, error: profileError } = await supabase
+      .from('profiles')
+      .select('id,username')
+      .in('id', otherIds)
+    if (profileError) throw profileError
+    for (const row of (profiles ?? []) as { id: string; username: string }[]) names.set(row.id, row.username)
+  }
+  const friends: Friend[] = []
+  const incoming: IncomingRequest[] = []
+  let outgoing = 0
+  for (const row of rows) {
+    const otherId = row.requester_id === profile.id ? row.addressee_id : row.requester_id
+    const username = names.get(otherId) ?? 'UNKNOWN TENNO'
+    if (row.status === 'accepted') {
+      friends.push({ id: row.id, profileId: otherId, username })
+    } else if (row.addressee_id === profile.id) {
+      incoming.push({ id: row.id, profileId: otherId, username, createdAt: row.created_at })
+    } else {
+      outgoing += 1
+    }
+  }
+  friends.sort((a, b) => a.username.localeCompare(b.username))
+  incoming.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return { friends, incoming, outgoing }
+}
+
+export async function sendFriendRequest(profile: Profile, rawUsername: string): Promise<'sent' | 'accepted' | 'local'> {
+  const name = rawUsername.trim()
+  if (!name) throw new Error('Enter a username')
+  if (!cloudFriendsEnabled(profile) || !supabase) {
+    addLocalFriend(profile, name)
+    return 'local'
+  }
+  if (name.toLowerCase() === profile.username.toLowerCase()) throw new Error("That's you, Tenno")
+  const { data: target, error: targetError } = await supabase
+    .from('profiles')
+    .select('id,username')
+    .eq('username', name)
+    .maybeSingle()
+  if (targetError) throw targetError
+  if (!target) throw new Error('Player not found')
+  const { data: rows, error: rowsError } = await supabase
+    .from('friendships')
+    .select('id,requester_id,addressee_id,status')
+    .or(`requester_id.eq.${profile.id},addressee_id.eq.${profile.id}`)
+  if (rowsError) throw rowsError
+  const existing = ((rows ?? []) as FriendshipRow[]).find((row) =>
+    (row.requester_id === profile.id && row.addressee_id === target.id)
+    || (row.requester_id === target.id && row.addressee_id === profile.id))
+  if (existing) {
+    if (existing.status === 'accepted') throw new Error('Already friends')
+    if (existing.requester_id === target.id) {
+      const { error } = await supabase.from('friendships').update({ status: 'accepted' }).eq('id', existing.id)
+      if (error) throw error
+      return 'accepted'
+    }
+    throw new Error('Friend request already pending')
+  }
+  const { error } = await supabase.from('friendships').insert({
+    requester_id: profile.id,
+    addressee_id: target.id,
+    status: 'pending',
+  })
+  if (error) throw error
+  return 'sent'
+}
+
+export async function respondFriendRequest(profile: Profile, requestId: string, accept: boolean): Promise<void> {
+  if (!cloudFriendsEnabled(profile) || !supabase) return
+  if (accept) {
+    const { error } = await supabase
+      .from('friendships')
+      .update({ status: 'accepted' })
+      .eq('id', requestId)
+      .eq('addressee_id', profile.id)
+    if (error) throw error
+    return
+  }
+  const { error } = await supabase
+    .from('friendships')
+    .delete()
+    .eq('id', requestId)
+    .eq('addressee_id', profile.id)
+  if (error) throw error
+}
+
+export function subscribeFriendsPresence(
+  profileId: string,
+  status: FriendStatus,
+  onMap: (statuses: Record<string, FriendStatus>) => void,
+): () => void {
+  if (!supabase) return () => {}
+  const channel = supabase.channel('portau-lobby-presence', { config: { presence: { key: profileId } } })
+  const sync = () => {
+    const raw = channel.presenceState() as Record<string, Array<{ profileId?: string; status?: FriendStatus }>>
+    const map: Record<string, FriendStatus> = {}
+    for (const entries of Object.values(raw)) {
+      for (const item of entries) {
+        if (item.profileId && item.status) map[item.profileId] = item.status
+      }
+    }
+    onMap(map)
+  }
+  channel
+    .on('presence', { event: 'sync' }, sync)
+    .subscribe((subscriptionStatus) => {
+      if (subscriptionStatus === 'SUBSCRIBED') {
+        void channel.track({ profileId, status })
+      }
+    })
+  return () => {
+    void channel.untrack()
+    void supabase?.removeChannel(channel)
+  }
+}
+
+export async function sendRoomInvite(friendProfileId: string, invite: RoomInvite): Promise<void> {
+  if (!supabase) throw new Error('Invites require CLOUD ONLINE mode')
+  await new Promise<void>((resolve, reject) => {
+    const channel = supabase!.channel(`portau-invites-${friendProfileId}`)
+    let settled = false
+    const finish = (error?: Error) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      window.setTimeout(() => { void supabase?.removeChannel(channel) }, 400)
+      if (error) reject(error)
+      else resolve()
+    }
+    const timer = window.setTimeout(() => finish(new Error('Invite timed out')), 4000)
+    channel.subscribe((status) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        finish(new Error('Could not send invite'))
+        return
+      }
+      if (status !== 'SUBSCRIBED') return
+      void channel.send({ type: 'broadcast', event: 'room-invite', payload: invite })
+        .then(() => finish())
+        .catch(() => finish(new Error('Could not send invite')))
+    })
+  })
+}
+
+export function subscribeRoomInvites(profileId: string, onInvite: (invite: RoomInvite) => void): () => void {
+  if (!supabase) return () => {}
+  const channel = supabase
+    .channel(`portau-invites-${profileId}`)
+    .on('broadcast', { event: 'room-invite' }, ({ payload }) => {
+      const invite = payload as Partial<RoomInvite> | undefined
+      if (!invite || invite.type !== 'room-invite' || typeof invite.fromName !== 'string' || typeof invite.code !== 'string') return
+      onInvite({
+        type: 'room-invite',
+        fromName: invite.fromName,
+        code: invite.code.toUpperCase(),
+        gameMode: invite.gameMode === 'blind_hand' ? 'blind_hand' : 'standard',
+        playerCount: Number(invite.playerCount) || 2,
+        bet: Math.max(0, Math.floor(Number(invite.bet) || 0)),
+      })
+    })
+    .subscribe()
+  return () => {
+    void supabase?.removeChannel(channel)
+  }
+}

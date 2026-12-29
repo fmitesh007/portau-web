@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { RANKS, STARTING_CHIPS, TRADES_PER_TURN, isJoker, playableCards, rankIndex, scoreForSlot, visibleCards } from '../../lib/game/cards'
@@ -12,6 +12,9 @@ import { FullscreenButton } from '../../components/ui/FullscreenButton'
 import { ProfileModal } from '../../components/modals/ProfileModal'
 import { SettingsModal } from '../../components/modals/SettingsModal'
 import { TableEnvironment } from '../../components/ui/TableEnvironment'
+import { measureRoomPing } from '../../lib/network/supabase'
+import { FriendsModal } from '../../components/modals/FriendsModal'
+import type { FriendStatus } from '../../lib/friends'
 
 type Props = {
   state: RoomView
@@ -31,6 +34,7 @@ type Props = {
   disconnected?: boolean
   // Local, P2P host, or the Cloud current player may fire the turn timeout.
   timeoutAuthority?: boolean
+  friendPresence?: Record<string, FriendStatus>
 }
 
 type Flash = { text: string; token: number }
@@ -150,12 +154,14 @@ function RosterList({ state }: { state: RoomView }) {
   )
 }
 
-export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected, timeoutAuthority = false }: Props) {
+export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, transportLabel, disconnected, timeoutAuthority = false, friendPresence = {} }: Props) {
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null)
   const [discardOver, setDiscardOver] = useState(false)
   const [showStore, setShowStore] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
+  const [showFriends, setShowFriends] = useState(false)
+  const [pingMs, setPingMs] = useState<number | null>(null)
   const [adState, setAdState] = useState<AdState>({ claims: 0, cooldownUntil: 0 })
   const [chipGain, setChipGain] = useState<ChipGain | null>(null)
   const [chipPulse, setChipPulse] = useState(false)
@@ -188,15 +194,33 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   const pointerStart = useRef<PointerStart | null>(null)
   const suppressClick = useRef(false)
 
-  const uiBlocked = showStore || showSettings || showProfile
+  const uiBlocked = showStore || showSettings || showProfile || showFriends
   const turnLimit = state.turnLimitSec ?? 0
   const turnStarted = state.turnStartedAt ?? 0
   const timeoutKeyRef = useRef('')
+  const graceStartRef = useRef(0)
+  const [effectiveStart, setEffectiveStart] = useState(turnStarted)
 
   useEffect(() => {
     onUiBlockedChange?.(uiBlocked)
     return () => onUiBlockedChange?.(false)
   }, [uiBlocked, onUiBlockedChange])
+
+  // Sanitize the authoritative turn start locally so skewed clocks cannot stall or rush the timer.
+  useEffect(() => {
+    const nowMs = Date.now()
+    let start = turnStarted
+    if (!turnStarted || turnStarted > nowMs + 2000) {
+      start = nowMs
+    } else if (turnLimit > 0 && nowMs - turnStarted > turnLimit * 1000 + 3000) {
+      // Stale turn from a late join/spectate: show 0, but keep the board playable during grace.
+      start = nowMs - turnLimit * 1000
+    }
+    graceStartRef.current = nowMs
+    timeoutKeyRef.current = ''
+    setEffectiveStart(start)
+    setNow(nowMs)
+  }, [state.turn, turnStarted, turnLimit])
 
   useEffect(() => {
     if (turnLimit <= 0) return
@@ -206,17 +230,55 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
   }, [turnLimit, state.turn, turnStarted, state.status])
 
   const secondsLeft = turnLimit > 0 && state.status === 'playing'
-    ? Math.min(turnLimit, Math.max(0, Math.ceil((turnStarted + turnLimit * 1000 - now) / 1000)))
+    ? Math.min(turnLimit, Math.max(0, Math.ceil((effectiveStart + turnLimit * 1000 - now) / 1000)))
     : null
   const urgentTimer = secondsLeft !== null && secondsLeft <= 10
 
   useEffect(() => {
     if (!timeoutAuthority || isSpectator || state.status !== 'playing' || turnLimit <= 0 || secondsLeft === null || secondsLeft > 0) return
-    const key = `${state.turn}:${turnStarted}`
+    const key = `${state.turn}:${turnStarted}:${effectiveStart}`
     if (timeoutKeyRef.current === key) return
-    timeoutKeyRef.current = key
-    onAction({ type: 'timeout', seat: state.turn })
-  }, [timeoutAuthority, isSpectator, state.status, turnLimit, secondsLeft, state.turn, turnStarted, onAction])
+    const zeroAt = Math.max(effectiveStart + turnLimit * 1000, graceStartRef.current)
+    const delay = Math.max(0, zeroAt + 1500 - Date.now())
+    const timer = window.setTimeout(() => {
+      if (timeoutKeyRef.current === key) return
+      timeoutKeyRef.current = key
+      onAction({ type: 'timeout', seat: state.turn })
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [timeoutAuthority, isSpectator, state.status, turnLimit, secondsLeft, state.turn, turnStarted, effectiveStart, onAction])
+
+  // Ping / latency indicator: LOCAL for bot games, P2P ping/pong, or Cloud round-trip probes.
+  const pingMode: 'local' | 'p2p' | 'cloud' = !isOnline ? 'local' : chatTransport ? 'p2p' : 'cloud'
+  useEffect(() => {
+    setPingMs(null)
+    if (pingMode === 'local') return
+    if (pingMode === 'p2p') {
+      if (!chatTransport?.onPing) return
+      return chatTransport.onPing((ms) => setPingMs(ms))
+    }
+    let cancelled = false
+    const probe = () => {
+      void measureRoomPing(state.code)
+        .then((ms) => { if (!cancelled) setPingMs(ms) })
+        .catch(() => { if (!cancelled) setPingMs(null) })
+    }
+    probe()
+    const timer = window.setInterval(probe, 5000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [pingMode, chatTransport, state.code])
+
+  const pingLabel = useMemo(() => {
+    if (pingMode === 'local') return '● LOCAL'
+    if (disconnected) return '● OFFLINE'
+    if (pingMode === 'p2p') return pingMs === null ? '● P2P · --ms' : `● ${pingMs}ms`
+    return pingMs === null ? '● CLOUD · --ms' : `● CLOUD · ${pingMs}ms`
+  }, [pingMode, disconnected, pingMs])
+  const pingClass = pingMode === 'local'
+    ? 'is-good'
+    : disconnected || pingMs === null
+      ? 'is-bad'
+      : pingMs < 90 ? 'is-good' : pingMs <= 160 ? 'is-mid' : 'is-bad'
 
   useEffect(() => () => {
     window.clearTimeout(invalidTimer.current)
@@ -459,6 +521,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
                 ⏱ {secondsLeft}s
               </p>
             )}
+            <p className={`ping-hud ${pingClass}`} aria-label="Connection latency">{pingLabel}</p>
           </div>
 
           <div className="table-top-controls flex min-w-0 items-center justify-end gap-2">
@@ -826,6 +889,17 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               if (!next) setShowProfile(false)
             }}
             onOpenStore={() => { setShowProfile(false); setShowStore(true) }}
+            onOpenFriends={() => { setShowProfile(false); setShowFriends(true) }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showFriends && profile && (
+          <FriendsModal
+            profile={profile}
+            presence={friendPresence}
+            onClose={() => setShowFriends(false)}
           />
         )}
       </AnimatePresence>

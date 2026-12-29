@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import { applyAction, botAction, toRoomView } from '../lib/game/cards'
+import { subscribeFriendsPresence, subscribeRoomInvites, type FriendStatus, type RoomInvite } from '../lib/friends'
 import { loadProfile, saveProfile } from '../lib/profile/auth'
 import { fetchRoom, saveRoom, subscribeRoom } from '../lib/network/supabase'
 import { cloudMode, transportLabel } from '../lib/network/transport'
@@ -16,6 +18,10 @@ export default function App() {
   const [error, setError] = useState('')
   const [uiBlocked, setUiBlocked] = useState(false)
   const [disconnected, setDisconnected] = useState(false)
+  const [lobbyStatus, setLobbyStatus] = useState<'lobby' | 'searching'>('lobby')
+  const [friendPresence, setFriendPresence] = useState<Record<string, FriendStatus>>({})
+  const [incomingInvite, setIncomingInvite] = useState<RoomInvite | null>(null)
+  const [pendingJoinCode, setPendingJoinCode] = useState<string | null>(null)
   const roomRef = useRef<RoomState | null>(null)
   const profileRef = useRef<Profile | null>(null)
   const chipsRef = useRef<number | null>(null)
@@ -33,6 +39,25 @@ export default function App() {
       .catch(() => setProfile(null))
       .finally(() => setAuthReady(true))
   }, [])
+
+  // Lobby presence powers friend online status across devices (Cloud mode).
+  useEffect(() => {
+    if (!cloudMode || !profile || profile.isGuest) {
+      setFriendPresence({})
+      return
+    }
+    const status: FriendStatus = session ? 'in_game' : lobbyStatus
+    return subscribeFriendsPresence(profile.id, status, setFriendPresence)
+  }, [cloudMode, profile?.id, profile?.isGuest, session, lobbyStatus])
+
+  // Room invites are received globally while signed in to a Cloud account.
+  useEffect(() => {
+    if (!cloudMode || !profile || profile.isGuest) {
+      setIncomingInvite(null)
+      return
+    }
+    return subscribeRoomInvites(profile.id, (invite) => setIncomingInvite(invite))
+  }, [cloudMode, profile?.id, profile?.isGuest])
 
   useEffect(() => {
     if (!session?.transport) return
@@ -152,6 +177,17 @@ export default function App() {
     setUiBlocked(false)
     setDisconnected(false)
     setError('')
+    setLobbyStatus('lobby')
+  }
+
+  const acceptInvite = () => {
+    const invite = incomingInvite
+    if (!invite) return
+    setIncomingInvite(null)
+    if (!cloudMode) return
+    if (session) leave()
+    setLobbyStatus('lobby')
+    setPendingJoinCode(invite.code)
   }
 
   const changeProfile = (next: Profile | null) => {
@@ -163,17 +199,28 @@ export default function App() {
   const authGate = authReady && !profile && (
     <AuthModal profile={null} onProfileChange={changeProfile} onLogout={() => changeProfile(null)} />
   )
+  const currentPlayer = room ? room.players[room.turn] : undefined
   const timeoutAuthority = Boolean(
     session && room && session.role !== 'spectator' && (
       session.mode === 'local' ||
-      (cloudMode ? session.seat === room.turn : Boolean(session.isHost))
+      (cloudMode
+        ? session.seat === room.turn || (Boolean(currentPlayer?.isBot) && Boolean(session.isHost))
+        : Boolean(session.isHost))
     ),
   )
 
   return (
     <>
       {!session || !room ? (
-        <Lobby profile={profile} onProfileChange={changeProfile} onStart={start} />
+        <Lobby
+          profile={profile}
+          onProfileChange={changeProfile}
+          onStart={start}
+          pendingJoinCode={pendingJoinCode}
+          onPendingJoinConsumed={() => setPendingJoinCode(null)}
+          onStatusChange={setLobbyStatus}
+          friendPresence={friendPresence}
+        />
       ) : (
         <GameTable
           state={toRoomView(room, session.role === 'spectator' ? 'spectator' : session.seat)}
@@ -192,8 +239,36 @@ export default function App() {
           transportLabel={transportLabel}
           disconnected={disconnected}
           timeoutAuthority={timeoutAuthority}
+          friendPresence={friendPresence}
         />
       )}
+      <AnimatePresence>
+        {incomingInvite && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="invite-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Room invite"
+          >
+            <motion.div initial={{ scale: 0.9, y: 18 }} animate={{ scale: 1, y: 0 }} className="invite-toast panel-frame">
+              <p className="invite-kicker">INCOMING ROOM INVITE</p>
+              <p className="invite-copy">
+                <strong>{incomingInvite.fromName}</strong> invited you to room <strong>{incomingInvite.code}</strong>
+              </p>
+              <p className="invite-meta">
+                {incomingInvite.gameMode === 'blind_hand' ? 'BLIND HAND' : 'STANDARD'} · {incomingInvite.playerCount}P · STAKE ◇ {incomingInvite.bet.toLocaleString()}
+              </p>
+              <div className="invite-actions">
+                <button className="action-button" onClick={acceptInvite}>JOIN</button>
+                <button className="ghost-button" onClick={() => setIncomingInvite(null)}>DECLINE</button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {authGate}
       {error && <p className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded bg-red-950/90 px-4 py-2 font-rajdhani text-sm text-red-200">{error}</p>}
     </>

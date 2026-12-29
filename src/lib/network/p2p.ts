@@ -16,6 +16,8 @@ type WireMessage =
   | HelloMessage
   | { type: 'action'; action: GameAction }
   | { type: 'chat'; msg: ChatMessage }
+  | { type: 'ping'; ts: number }
+  | { type: 'pong'; ts: number }
   | { type: 'error'; message: string }
 
 const isWireMessage = (value: unknown): value is WireMessage => {
@@ -27,6 +29,8 @@ const isWireMessage = (value: unknown): value is WireMessage => {
     || message.type === 'hello'
     || message.type === 'action'
     || message.type === 'chat'
+    || (message.type === 'ping' && typeof message.ts === 'number')
+    || (message.type === 'pong' && typeof message.ts === 'number')
     || (message.type === 'error' && typeof message.message === 'string')
 }
 
@@ -46,9 +50,12 @@ export class P2PTransport implements GameTransport {
   private readonly stateHandlers = new Set<(state: RoomState) => void>()
   private readonly chatHandlers = new Set<(msg: ChatMessage) => void>()
   private readonly disconnectHandlers = new Set<() => void>()
+  private readonly pingHandlers = new Set<(ms: number | null) => void>()
   private state: RoomState | null
   private chat: ChatMessage[] = []
   private closed = false
+  private pendingPingTs: number | null = null
+  private readonly pingTimer: number
 
   constructor(
     private readonly peer: Peer,
@@ -56,6 +63,7 @@ export class P2PTransport implements GameTransport {
     private readonly role: 'host' | 'joiner',
   ) {
     this.state = initial
+    this.pingTimer = window.setInterval(() => this.pingTick(), 3000)
     peer.on('disconnected', () => this.notifyDisconnect())
     peer.on('error', () => this.notifyDisconnect())
   }
@@ -76,6 +84,13 @@ export class P2PTransport implements GameTransport {
     connection.on('data', (data: unknown) => this.receive(data, key))
     connection.on('close', () => this.forget(key))
     connection.on('error', () => this.forget(key))
+    if (connection.open) this.sendPing(connection)
+    else connection.once('open', () => this.sendPing(connection))
+  }
+
+  onPing(handler: (ms: number | null) => void): () => void {
+    this.pingHandlers.add(handler)
+    return () => this.pingHandlers.delete(handler)
   }
 
   setState(state: RoomState): void {
@@ -129,6 +144,7 @@ export class P2PTransport implements GameTransport {
   close(): void {
     if (this.closed) return
     this.closed = true
+    window.clearInterval(this.pingTimer)
     for (const connection of this.connections.values()) connection.close()
     this.connections.clear()
     this.owners.clear()
@@ -136,10 +152,23 @@ export class P2PTransport implements GameTransport {
     this.stateHandlers.clear()
     this.chatHandlers.clear()
     this.disconnectHandlers.clear()
+    this.pingHandlers.clear()
   }
 
   private receive(data: unknown, key: string): void {
     if (!isWireMessage(data) || this.closed) return
+    if (data.type === 'ping') {
+      this.connections.get(key)?.send({ type: 'pong', ts: data.ts })
+      return
+    }
+    if (data.type === 'pong') {
+      const ms = Date.now() - data.ts
+      if (ms >= 0 && ms <= 15000) {
+        this.pendingPingTs = null
+        this.emitPing(ms)
+      }
+      return
+    }
     if (data.type === 'state') {
       this.state = data.state
       this.emitState(data.state)
@@ -160,6 +189,32 @@ export class P2PTransport implements GameTransport {
       } else return
       this.dispatch(action)
     }
+  }
+
+  private pingTick(): void {
+    if (this.closed) return
+    const open = [...this.connections.values()].filter((connection) => connection.open)
+    if (!open.length) {
+      this.pendingPingTs = null
+      this.emitPing(null)
+      return
+    }
+    if (this.pendingPingTs !== null && Date.now() - this.pendingPingTs > 5000) {
+      this.pendingPingTs = null
+      this.emitPing(null)
+    }
+    for (const connection of open) this.sendPing(connection)
+  }
+
+  private sendPing(connection: DataConnection): void {
+    if (!connection.open || this.closed) return
+    const ts = Date.now()
+    this.pendingPingTs = ts
+    connection.send({ type: 'ping', ts })
+  }
+
+  private emitPing(ms: number | null): void {
+    for (const handler of this.pingHandlers) handler(ms)
   }
 
   private pushChat(msg: ChatMessage): void {
@@ -347,6 +402,20 @@ export async function createP2PQuickHost(
   }
 
   peer.on('connection', (connection) => {
+    const sendHostHello = () => {
+      if (!connection.open) return
+      connection.send({
+        type: 'hello',
+        name: host.name,
+        profileId: host.profileId,
+        glyphId: host.glyphId,
+        avatarUrl: host.avatarUrl,
+        chips: host.chips,
+        preferredBet: hostPref,
+      })
+    }
+    if (connection.open) sendHostHello()
+    else connection.once('open', sendHostHello)
     const onHello = (data: unknown) => {
       if (!isHelloMessage(data) || transport.currentState) return
       const bet = reconcileBet(hostPref, host.chips, data.preferredBet, data.chips)
@@ -380,16 +449,16 @@ export async function joinP2PQuick(
 
   return new Promise((resolve, reject) => {
     let settled = false
-    const fail = () => {
+    const fail = (message: string) => {
       if (settled) return
       settled = true
       window.clearTimeout(timer)
       transport.close()
-      reject(new Error(MATCH_JOIN_FAILED))
+      reject(new Error(message))
     }
-    const timer = window.setTimeout(fail, timeoutMs)
+    const timer = window.setTimeout(() => fail('Match handshake timed out — try searching again'), timeoutMs)
 
-    peer.once('error', () => fail())
+    peer.once('error', () => fail(MATCH_JOIN_FAILED))
     peer.once('open', () => {
       const connection = peer.connect(id, { reliable: true })
       connection.on('open', () => {
@@ -405,7 +474,7 @@ export async function joinP2PQuick(
       })
       connection.on('data', (data: unknown) => {
         if (settled || !isWireMessage(data)) return
-        if (data.type === 'error') return fail()
+        if (data.type === 'error') return fail(data.message)
         if (data.type !== 'start' && data.type !== 'state') return
         settled = true
         window.clearTimeout(timer)

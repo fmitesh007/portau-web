@@ -97,7 +97,8 @@ export async function deleteQueueEntry(id: string): Promise<void> {
 export async function saveRoom(state: RoomState, expectedRevision?: number): Promise<boolean> {
   if (!supabase) return true
   const updated = expectedRevision !== undefined ? { ...state, revision: expectedRevision + 1 } : state
-  let query = supabase.from('rooms').update({ state: updated }).eq('code', updated.code)
+  const patch = updated.isPublic === undefined ? { state: updated } : { state: updated, is_public: updated.isPublic }
+  let query = supabase.from('rooms').update(patch).eq('code', updated.code)
   if (expectedRevision !== undefined) query = query.eq('state->>revision', String(expectedRevision))
   const { data, error } = await query.select('id')
   if (error) throw error
@@ -170,4 +171,56 @@ export function sendChat(code: string, msg: ChatMessage): void {
   if (!room) return
   if (room.ready) void room.channel.send({ type: 'broadcast', event: 'chat', payload: msg })
   else room.queue.push(msg)
+}
+
+
+export async function measureRoomPing(code: string): Promise<number | null> {
+  if (!supabase) return null
+  const started = performance.now()
+  const { error } = await supabase.from('rooms').select('code').eq('code', code).maybeSingle()
+  if (error) return null
+  return Math.max(0, Math.round(performance.now() - started))
+}
+
+export async function countRecentQueue(windowSec = 60): Promise<number> {
+  if (!supabase) return 0
+  const cutoff = new Date(Date.now() - windowSec * 1000).toISOString()
+  const { count, error } = await supabase
+    .from('matchmaking_queue')
+    .select('id', { count: 'exact', head: true })
+    .gte('created_at', cutoff)
+  if (error) throw error
+  return count ?? 0
+}
+
+export type GlobalPresenceCounts = { online: number; searching: number }
+
+export function subscribeGlobalPresence(
+  payload: { userId: string; name: string; searching: boolean; gameMode: GameMode },
+  onCounts: (counts: GlobalPresenceCounts) => void,
+  onError: () => void,
+): () => void {
+  if (!supabase) return () => {}
+  const channel = supabase.channel('portau-global-presence', { config: { presence: { key: payload.userId } } })
+  const sync = () => {
+    const raw = channel.presenceState() as Record<string, Array<{ searching?: boolean }>>
+    const members = Object.values(raw).flat()
+    onCounts({
+      online: Object.keys(raw).length,
+      searching: members.filter((item) => item.searching).length,
+    })
+  }
+  channel
+    .on('presence', { event: 'sync' }, sync)
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        void channel.track(payload)
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        onError()
+      }
+    })
+  return () => {
+    void channel.untrack()
+    void supabase?.removeChannel(channel)
+  }
 }

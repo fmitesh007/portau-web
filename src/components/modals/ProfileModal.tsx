@@ -11,9 +11,10 @@ type Props = {
   onClose: () => void
   onProfileChange: (profile: Profile | null) => void
   onOpenStore: () => void
+  onOpenFriends?: () => void
 }
 
-export function ProfileModal({ profile, onClose, onProfileChange, onOpenStore }: Props) {
+export function ProfileModal({ profile, onClose, onProfileChange, onOpenStore, onOpenFriends }: Props) {
   const [username, setUsername] = useState(profile.username)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -193,6 +194,9 @@ export function ProfileModal({ profile, onClose, onProfileChange, onOpenStore }:
 
           <section className="profile-section">
             <p className="store-section-title">ACCOUNT ACTIONS</p>
+            {onOpenFriends && (
+              <button className="store-button" disabled={busy} onClick={onOpenFriends}>FRIENDS</button>
+            )}
             {profile.isGuest && (
               <>
                 <p className="settings-hint">Guest profile — chips saved on this device only.</p>

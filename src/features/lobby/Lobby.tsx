@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { applyAction, createRoom, makeCode, reconcileBetMulti, STARTING_CHIPS, TRADES_PER_TURN } from '../../lib/game/cards'
 import {
+  addToQueue,
+  countRecentQueue,
   deleteQueueEntry,
   deleteRoom,
   deleteStalePublicRooms,
@@ -9,9 +11,12 @@ import {
   insertRoom,
   removeFromQueue,
   saveRoom,
+  subscribeGlobalPresence,
   subscribeRoom,
   supabaseEnabled,
+  type GlobalPresenceCounts,
 } from '../../lib/network/supabase'
+import { fetchFriends, type FriendSnapshot, type FriendStatus } from '../../lib/friends'
 import { createP2PHost, createP2PQuickHost, joinP2P, joinP2PQuick, PEER_ID_UNAVAILABLE } from '../../lib/network/p2p'
 import { cloudMode, transportLabel } from '../../lib/network/transport'
 import { saveProfile } from '../../lib/profile/auth'
@@ -20,6 +25,7 @@ import { AvatarFrame } from '../../components/ui/AvatarFrame'
 import { AuthModal } from '../../components/modals/AuthModal'
 import { ChatPanel, useRoomChat } from '../../components/ui/ChatPanel'
 import { ChipStoreModal } from '../../components/modals/ChipStoreModal'
+import { FriendsModal } from '../../components/modals/FriendsModal'
 import { FullscreenButton } from '../../components/ui/FullscreenButton'
 import { ProfileModal } from '../../components/modals/ProfileModal'
 import { StakeModal } from '../../components/modals/StakeModal'
@@ -28,6 +34,10 @@ type Props = {
   profile: Profile | null
   onProfileChange: (profile: Profile | null) => void
   onStart: (session: Session, room: RoomState) => void
+  pendingJoinCode?: string | null
+  onPendingJoinConsumed?: () => void
+  onStatusChange?: (status: 'lobby' | 'searching') => void
+  friendPresence?: Record<string, FriendStatus>
 }
 
 type Screen = 'modes' | 'custom' | 'waiting' | 'searching'
@@ -45,8 +55,10 @@ const COUNT_OPTIONS: { count: PlayerCount; label: string; title: string }[] = [
   { count: 4, label: '4P SQUAD', title: 'Four-player free-for-all' },
 ]
 type WagerKind = 'bot' | 'custom' | 'quick'
+type InviteRoom = { code: string; gameMode: GameMode; playerCount: number; bet: number }
+const EMPTY_FRIENDS: FriendSnapshot = { friends: [], incoming: [], outgoing: 0 }
 
-export function Lobby({ profile, onProfileChange, onStart }: Props) {
+export function Lobby({ profile, onProfileChange, onStart, pendingJoinCode, onPendingJoinConsumed, onStatusChange, friendPresence = {} }: Props) {
   const [screen, setScreen] = useState<Screen>('modes')
   const [customTab, setCustomTab] = useState<CustomTab>('create')
   const [gameMode, setGameMode] = useState<GameMode>(savedMode)
@@ -59,12 +71,17 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const [busy, setBusy] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
+  const [showFriends, setShowFriends] = useState(false)
   const [showStore, setShowStore] = useState(false)
   const [adState, setAdState] = useState({ claims: 0, cooldownUntil: 0 })
   const [room, setRoom] = useState<RoomState | null>(null)
   const [copied, setCopied] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [mySession, setMySession] = useState<Session | null>(null)
+  const [friendSnapshot, setFriendSnapshot] = useState<FriendSnapshot>(EMPTY_FRIENDS)
+  const [presenceCounts, setPresenceCounts] = useState<GlobalPresenceCounts | null>(null)
+  const [presenceFailed, setPresenceFailed] = useState(false)
+  const [fallbackSearching, setFallbackSearching] = useState<number | null>(null)
 
   const unsubscribe = useRef<(() => void) | null>(null)
   const queueId = useRef<string | null>(null)
@@ -101,11 +118,19 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     localStorage.setItem('portau.gamemode', next)
   }
 
+  const clearQueue = () => {
+    const id = queueId.current
+    queueId.current = null
+    if (id) void deleteQueueEntry(id).catch(() => {})
+    else if (queueProfileId) void removeFromQueue(queueProfileId).catch(() => {})
+  }
+
   const watchHostMatch = (transport: GameTransport) => {
     transport.onState((incoming) => {
       if (started.current) return
       if (incoming.players.some((player, seat) => seat > 0 && player.name) && incoming.status === 'playing') {
         started.current = true
+        clearQueue()
         onStart({ code: incoming.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true, transport }, incoming)
       }
     })
@@ -158,13 +183,13 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     }
   }
 
-  const joinExisting = async (rawCode: string, preferredBet?: number, asSpectator = false): Promise<{ session: Session; room: RoomState }> => {
+  const joinExisting = async (rawCode: string, preferredBet?: number, asSpectator = false, allowFinishedSpectator = false): Promise<{ session: Session; room: RoomState }> => {
     const target = rawCode.trim().toUpperCase()
     if (!/^[A-Z]{4}$/.test(target)) throw new Error(ROOM_NOT_FOUND)
     const remote = await fetchRoom(target)
     if (!remote) throw new Error(ROOM_NOT_FOUND)
     // A finished room is only open to explicit spectators; regular joins still fail as before.
-    if (remote.status === 'finished' && !asSpectator) throw new Error(ROOM_NOT_FOUND)
+    if (remote.status === 'finished' && !asSpectator && !allowFinishedSpectator) throw new Error(ROOM_NOT_FOUND)
     if (remote.status !== 'waiting' && remote.status !== 'playing' && remote.status !== 'finished') throw new Error(ROOM_NOT_FOUND)
     const freeSeat = remote.players.findIndex((player) => !player.name) as Seat
     if (asSpectator || freeSeat < 0 || remote.status !== 'waiting') {
@@ -345,27 +370,91 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     }
   }
 
+  const joinQuickRoom = async (roomCode: string, amount: number): Promise<{ session: Session; room: RoomState }> => {
+    let lastError: unknown = new Error(ROOM_NOT_FOUND)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        // Re-read the fresh row; never join a stale cached room or a mid-start room.
+        const remote = await fetchRoom(roomCode)
+        if (!remote || remote.status !== 'waiting') throw new Error(ROOM_NOT_FOUND)
+        const freeSeat = remote.players.findIndex((player) => !player.name)
+        if (freeSeat !== 1) throw new Error(ROOM_NOT_FOUND)
+        const agreed = reconcileBetMulti([...remote.players.filter((p) => p.name), { chips }], amount)
+        const joined = applyAction(remote, { type: 'joinP2P', seat: freeSeat as Seat, ...identity, chips, bet: agreed })
+        if (joined === remote) throw new Error(ROOM_NOT_FOUND)
+        const updated: RoomState = { ...joined, status: 'playing', isPublic: false }
+        const saved = await saveRoom(updated, remote.revision)
+        if (!saved) throw new Error(ROOM_NOT_FOUND)
+        const next: RoomState = { ...updated, revision: remote.revision + 1 }
+        return {
+          session: { code: updated.code, seat: freeSeat as Seat, mode: 'online', name: playerName, playerId, role: 'player', baseRevision: next.revision },
+          room: next,
+        }
+      } catch (err) {
+        lastError = err
+        if (attempt === 0) await new Promise((resolve) => window.setTimeout(resolve, 120))
+      }
+    }
+    throw lastError
+  }
+
   const startQuick = async (amount: number) => {
     setBusy(true)
     setError('')
     setElapsed(0)
+    setPresenceFailed(false)
+    setPresenceCounts(null)
+    setFallbackSearching(null)
     started.current = false
+    queueId.current = null
+    setRoom(null)
+    roomRef.current = null
+    setScreen('searching')
     try {
       if (cloudMode) {
         if (!supabaseEnabled) return
         const existing = await findPublicRoom(gameMode)
-        if (existing) {
-          const joined = await joinExisting(existing.code, amount)
-          onStart(joined.session, joined.room)
-          return
+        if (existing && !started.current) {
+          try {
+            const joined = await joinQuickRoom(existing.code, amount)
+            if (started.current) return
+            started.current = true
+            clearQueue()
+            onStart(joined.session, joined.room)
+            return
+          } catch {
+            // The room changed or started while joining; fall through and host our own room.
+          }
         }
+        if (started.current) return
         const roomCode = makeCode()
         const fresh = createRoom(roomCode, [playerName, ''], gameMode, [chips, Math.max(STARTING_CHIPS, amount)], true, amount, 2, savedTurnLimit())
         fresh.players[0] = { ...fresh.players[0], ...identity }
         await insertRoom(fresh, true)
+        // A fallback poll may have joined another host while this insert was in flight.
+        if (started.current) {
+          void deleteRoom(roomCode).catch(() => {})
+          return
+        }
         roomRef.current = fresh
         setRoom(fresh)
-        setScreen('searching')
+        try {
+          queueId.current = await addToQueue({
+            profile_id: queueProfileId,
+            username: playerName,
+            room_code: roomCode,
+            game_mode: gameMode,
+            bet: amount,
+          })
+          // Match may have started while the queue insert was in flight.
+          if (started.current && queueId.current) {
+            const staleId = queueId.current
+            queueId.current = null
+            void deleteQueueEntry(staleId).catch(() => {})
+          }
+        } catch {
+          // Queue is only a presence/count fallback; matchmaking still works from the public room row.
+        }
         return
       }
 
@@ -376,11 +465,11 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
         watchHostMatch(transport)
         roomRef.current = null
         setRoom(null)
-        setScreen('searching')
       } catch (err) {
         if (!(err instanceof Error) || err.message !== PEER_ID_UNAVAILABLE) throw err
         // Shared ID taken: become the joiner instead of reporting a failed search.
         const { transport, state } = await joinP2PQuick(id, { ...identity, preferredBet: amount })
+        if (started.current) return
         started.current = true
         p2pRef.current = transport
         onStart({ code: state.code, seat: 1, mode: 'online', name: playerName, playerId, role: 'player', transport }, state)
@@ -512,34 +601,186 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
     }
   }, [screen, mySession])
 
-  // Cloud quick-match pairing: the lower room code is the host.
-  useEffect(() => {
-    if (!cloudMode || screen !== 'searching' || !room) return
-    const poll = async () => {
-      if (started.current) return
-      try {
-        const found = await findPublicRoom(gameMode, room.code)
-        if (found && found.code < room.code && found.players.filter((p) => p.name).length < (found.playerCount ?? found.players.length)) {
-          const joined = await joinExisting(found.code, bet)
-          started.current = true
-          unsubscribe.current?.()
-          onStart(joined.session, joined.room)
-        }
-      } catch {
-        // Keep searching; transient read failures are not fatal.
-      }
-    }
-    void poll()
-    const timer = window.setInterval(() => void poll(), 1000)
-    return () => window.clearInterval(timer)
-  }, [screen, room?.code, gameMode, bet])
-
   useEffect(() => {
     if (screen !== 'searching') return
     const begin = Date.now()
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - begin) / 1000)), 250)
     return () => window.clearInterval(timer)
   }, [screen])
+
+  // Cloud quick-match host: watch our own public room so a missed Realtime UPDATE cannot strand us searching.
+  useEffect(() => {
+    if (!cloudMode || screen !== 'searching' || !room) return
+    const session: Session = { code: room.code, seat: 0, mode: 'online', name: playerName, playerId, role: 'player', isHost: true }
+    let stop: (() => void) | undefined
+    let pollId: number | undefined
+    let findId: number | undefined
+    let switching = false
+    const cleanup = () => {
+      stop?.()
+      if (pollId !== undefined) window.clearInterval(pollId)
+      if (findId !== undefined) window.clearInterval(findId)
+    }
+    const enterHostMatch = (incoming: RoomState) => {
+      if (started.current || switching) return
+      if (incoming.status === 'playing' && incoming.players.some((player, seat) => seat > 0 && player.name)) {
+        started.current = true
+        clearQueue()
+        cleanup()
+        onStart(session, incoming)
+        return
+      }
+      if (incoming.revision >= (roomRef.current?.revision ?? 0)) {
+        roomRef.current = incoming
+        setRoom(incoming)
+      }
+    }
+    stop = subscribeRoom(room.code, enterHostMatch)
+    pollId = window.setInterval(() => {
+      if (started.current || switching) return
+      void fetchRoom(room.code).then((fresh) => { if (fresh) enterHostMatch(fresh) }).catch(() => {})
+    }, 1000)
+    void fetchRoom(room.code).then((fresh) => { if (fresh) enterHostMatch(fresh) }).catch(() => {})
+
+    // Two clients may create public rooms at once; the lower room code wins and the other joins it.
+    const tryJoinLowerRoom = async () => {
+      if (started.current || switching) return
+      try {
+        const found = await findPublicRoom(gameMode, room.code)
+        if (!found || found.code >= room.code || started.current || switching) return
+        switching = true
+        const joined = await joinQuickRoom(found.code, bet)
+        if (started.current) return
+        started.current = true
+        clearQueue()
+        cleanup()
+        void deleteRoom(room.code).catch(() => {})
+        onStart(joined.session, joined.room)
+      } catch {
+        switching = false
+      }
+    }
+    findId = window.setInterval(() => void tryJoinLowerRoom(), 1000)
+    return cleanup
+  }, [screen, room?.code, gameMode, bet, playerName, playerId])
+
+  // Cloud quick-match joiner fallback when no host room was available at launch.
+  useEffect(() => {
+    if (!cloudMode || screen !== 'searching' || room) return
+    let cancelled = false
+    const poll = async () => {
+      if (started.current || cancelled) return
+      try {
+        const found = await findPublicRoom(gameMode)
+        if (!found || cancelled || started.current) return
+        const joined = await joinQuickRoom(found.code, bet)
+        if (cancelled || started.current) return
+        started.current = true
+        clearQueue()
+        onStart(joined.session, joined.room)
+      } catch {
+        // Keep searching; the next poll retries with a fresh row.
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 1000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [screen, room, gameMode, bet, playerName, playerId])
+
+  // Global presence for the quick-match online/searching counts (Cloud mode).
+  useEffect(() => {
+    if (!cloudMode || !supabaseEnabled) return
+    let cancelled = false
+    setPresenceCounts(null)
+    setPresenceFailed(false)
+    setFallbackSearching(null)
+    const stop = subscribeGlobalPresence(
+      { userId: playerId, name: playerName, searching: screen === 'searching', gameMode },
+      (counts) => {
+        if (cancelled) return
+        setPresenceCounts(counts)
+        setPresenceFailed(false)
+      },
+      () => { if (!cancelled) setPresenceFailed(true) },
+    )
+    return () => { cancelled = true; stop() }
+  }, [playerId, playerName, screen, gameMode])
+
+  useEffect(() => {
+    if (!cloudMode || !presenceFailed) return
+    let cancelled = false
+    const load = () => {
+      void countRecentQueue(60)
+        .then((count) => { if (!cancelled) setFallbackSearching(count) })
+        .catch(() => {})
+    }
+    load()
+    const timer = window.setInterval(load, 5000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [presenceFailed])
+
+  // Friend request badge + list polling.
+  useEffect(() => {
+    if (!profile) { setFriendSnapshot(EMPTY_FRIENDS); return }
+    let cancelled = false
+    const load = () => {
+      void fetchFriends(profile)
+        .then((snapshot) => { if (!cancelled) setFriendSnapshot(snapshot) })
+        .catch(() => {})
+    }
+    load()
+    const timer = window.setInterval(load, cloudMode ? 10000 : 3000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [profile?.id, profile?.username, profile?.isGuest])
+
+  // Report lobby/searching presence so the app-level friends presence channel stays accurate.
+  useEffect(() => {
+    onStatusChange?.(screen === 'searching' ? 'searching' : 'lobby')
+  }, [screen, onStatusChange])
+
+  // Accepting a room invite from another player joins that room automatically.
+  useEffect(() => {
+    if (!pendingJoinCode) return
+    const target = pendingJoinCode
+    if (!cloudMode) {
+      onPendingJoinConsumed?.()
+      setError('Room invites work across devices in CLOUD ONLINE mode')
+      setScreen('modes')
+      return
+    }
+    let cancelled = false
+    setBusy(true)
+    setError('')
+    const joinInvite = async () => {
+      try {
+        // Join as a player when a seat is free; fall back to spectating full, running, or finished rooms.
+        const joined = await joinExisting(target, undefined, false, true)
+        if (cancelled) return
+        if (joined.room.status !== 'waiting') {
+          started.current = true
+          onStart({ ...joined.session, chat: joined.room.chat }, joined.room)
+          return
+        }
+        enterWaiting(joined.session, joined.room)
+      } catch (err) {
+        if (cancelled) return
+        setCode(target)
+        setCustomTab('join')
+        setScreen('custom')
+        setError(err instanceof Error ? err.message : ROOM_NOT_FOUND)
+      } finally {
+        onPendingJoinConsumed?.()
+        if (!cancelled) setBusy(false)
+      }
+    }
+    void joinInvite()
+    return () => { cancelled = true }
+  }, [pendingJoinCode])
+
+  const refreshFriends = () => {
+    if (!profile) return
+    void fetchFriends(profile).then(setFriendSnapshot).catch(() => {})
+  }
 
   useEffect(() => () => {
     unsubscribe.current?.()
@@ -553,6 +794,13 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
   const namedPlayers = room?.players.filter((player) => player.name) ?? []
   const isHost = Boolean(mySession?.isHost)
   const spectator = mySession?.role === 'spectator'
+  const pendingFriendCount = friendSnapshot.incoming.length
+  const inviteRoom: InviteRoom | undefined = screen === 'waiting' && room
+    ? { code: room.code, gameMode: room.gameMode, playerCount: room.playerCount ?? room.players.length, bet: room.bet ?? 0 }
+    : undefined
+  const searchingPresence = cloudMode
+    ? `ONLINE: ${presenceFailed ? '—' : presenceCounts?.online ?? '—'} · SEARCHING: ${presenceFailed ? fallbackSearching ?? '—' : presenceCounts?.searching ?? '—'}`
+    : 'P2P MODE · 1 SEARCHING (YOU)'
 
   const sendMessage = (text: string) => sendChat(text, {
     senderId: spectator ? (mySession?.spectatorId ?? playerId) : playerId,
@@ -574,6 +822,12 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             <p className={`transport-badge ${cloudMode ? '' : 'is-p2p'}`}>{transportLabel}</p>
           </div>
           <div className="lobby-account">
+            {profile && (
+              <button className="ghost-button lobby-friends-button" onClick={() => setShowFriends(true)} aria-label="Open friends">
+                FRIENDS
+                {pendingFriendCount > 0 && <span className="friends-badge">{pendingFriendCount}</span>}
+              </button>
+            )}
             {profile ? (
               <button className="lobby-profile-pill" onClick={() => setShowProfile(true)} aria-label="Open profile" title="Open profile">
                 <AvatarFrame variant="cyan" className="h-10 w-10" glyphId={profile.glyphId} avatarUrl={profile.avatarUrl} />
@@ -704,7 +958,10 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
               <div className="lobby-invite">
                 <p className="font-rajdhani text-[10px] tracking-[0.35em] text-white/45">INVITE / ROOM CODE</p>
                 <p className="lobby-room-code">{room.code}</p>
-                <button className="ghost-button" onClick={copyCode}>{copied ? 'COPIED' : 'COPY'}</button>
+                <div className="lobby-invite-actions">
+                  <button className="ghost-button" onClick={copyCode}>{copied ? 'COPIED' : 'COPY'}</button>
+                  <button className="ghost-button" onClick={() => setShowFriends(true)}>INVITE FRIENDS</button>
+                </div>
               </div>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
                 {modeBadge}
@@ -767,7 +1024,13 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             <div className="search-radar" aria-hidden="true"><span /><span /><span /></div>
             <p className="mt-6 font-chakra text-lg tracking-[0.25em] text-cyan-200">SEARCHING FOR OPPONENT...</p>
             <p className="font-rajdhani text-xs tracking-widest text-white/45">{elapsed}s · MODE: {modeLabel} · STAKE: ◇ {bet.toLocaleString()} · {transportLabel}</p>
+            <p className="search-presence font-rajdhani text-[11px] font-bold tracking-[0.16em] text-cyan-200/85">{searchingPresence}</p>
             {error && <p className="mt-4 font-rajdhani text-sm text-red-300" role="alert">{error}</p>}
+            {error && (
+              <button className="action-button mt-3 w-full" disabled={busy} onClick={() => { setError(''); void startQuick(bet) }}>
+                RETRY SEARCH
+              </button>
+            )}
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <button className="ghost-button" onClick={() => void cancelSearch()}>CANCEL SEARCH</button>
               {elapsed >= 15 && (
@@ -812,6 +1075,17 @@ export function Lobby({ profile, onProfileChange, onStart }: Props) {
             if (!next) setShowProfile(false)
           }}
           onOpenStore={() => { setShowProfile(false); setShowStore(true) }}
+          onOpenFriends={() => { setShowProfile(false); setShowFriends(true) }}
+        />
+      )}
+
+      {showFriends && profile && (
+        <FriendsModal
+          profile={profile}
+          presence={friendPresence}
+          inviteRoom={inviteRoom}
+          onClose={() => { setShowFriends(false); refreshFriends() }}
+          onChanged={refreshFriends}
         />
       )}
 
