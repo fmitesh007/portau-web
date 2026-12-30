@@ -20,7 +20,7 @@ Build/deploy as a static site (`dist/`) to Vercel, Cloudflare Pages, or Netlify 
 
 - Works out of the box: local bot matches, local accounts, and PeerJS WebRTC online rooms.
 - Accounts/chips are stored per browser in `localStorage` (`portau.currentUser`, `portau.accounts`, `portau.profile.guest`). The local password hash is device-local only, not cloud security.
-- PeerJS WebRTC works best on the same network or simple NATs; strict/corporate NATs may need a TURN server for P2P connections to succeed. Optionally set `VITE_ICE_SERVERS` to a JSON array of `RTCIceServer` objects (for example `[{"urls":"stun:stun.l.google.com:19302"}]`, or a Metered TURN entry); when unset or invalid, it falls back to `stun:stun.l.google.com:19302`.
+- PeerJS WebRTC works best on the same network or simple NATs; strict/corporate NATs may need a TURN server for P2P connections to succeed. Optionally set `VITE_ICE_SERVERS` to a JSON array of `RTCIceServer` objects (for example `[{"urls":"stun:stun.l.google.com:19302"}]`, or a Metered TURN entry); when unset or invalid, it falls back to `stun:stun.l.google.com:19302`. Set `VITE_ICE_TRANSPORT_POLICY=relay` to force TURN relay for testing (credentials are never logged).
 - Custom Lobby and Quick Match use PeerJS peer IDs (`portau-room-CODE`, `portau-qm-<mode>`). The host is authoritative, broadcasts state, relays chat, and admits spectators even when every other seat is a bot.
 
 ## Option B — Cloud mode (Supabase)

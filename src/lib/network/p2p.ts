@@ -1,11 +1,9 @@
 import { Peer, type DataConnection } from 'peerjs'
 import { applyAction, createRoom, makeCode, MAX_CHAT_MESSAGES, reconcileBet, reconcileBetMulti } from '../game/cards'
-import { CLOUD_STAKE_ROOM_ERROR, EXPERIMENTAL_NAT_ERROR } from '../transport'
-import { parseIceServers } from './iceServers'
+import { CLOUD_STAKE_ROOM_ERROR, EXPERIMENTAL_NAT_ERROR, getPeerOptions } from '../transport'
 import type { ChatMessage, GameAction, GameMode, GameTransport, PlayerIdentity, PlayerRole, RoomState, Seat, Spectator } from '../../types/game'
 
-const iceServers = parseIceServers(import.meta.env.VITE_ICE_SERVERS)
-const peerOptions = { config: { iceServers } }
+const peerOptions = getPeerOptions()
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
 export const PEER_ID_UNAVAILABLE = 'Peer ID unavailable'
