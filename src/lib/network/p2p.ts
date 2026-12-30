@@ -345,6 +345,62 @@ export class P2PTransport implements GameTransport {
 const isErrorType = (error: unknown, type: string): boolean =>
   (error as { type?: string } | null)?.type === type
 
+function wireHostConnection(transport: P2PTransport, connection: DataConnection): void {
+  const metadata = (connection.metadata ?? {}) as Partial<JoinMetadata>
+  const reject = (message: string) => {
+    const done = () => {
+      connection.send({ type: 'error', message })
+      connection.close()
+    }
+    if (connection.open) done()
+    else connection.once('open', done)
+  }
+
+  const ready = () => {
+    const current = transport.currentState
+    if (!current) { reject(ROOM_NOT_FOUND); return }
+    // Experimental P2P joiners lock stake to 0 and must not enter a staked room.
+    if (metadata.preferredBet === 0 && (current.bet ?? 0) > 0) { reject(CLOUD_STAKE_ROOM_ERROR); return }
+    const freeSeat = current.players.findIndex((player) => !player.name) as Seat
+    const asSpectator = metadata.kind === 'spectator' || freeSeat < 0 || current.status !== 'waiting'
+    if (asSpectator) {
+      const spectatorId = metadata.spectatorId || connection.peer
+      const spectator: Spectator = {
+        id: spectatorId,
+        name: metadata.name?.trim() || 'SPECTATOR',
+        profileId: metadata.profileId,
+        glyphId: metadata.glyphId,
+        avatarUrl: metadata.avatarUrl,
+      }
+      const joined = applyAction(current, { type: 'joinSpectator', spectator })
+      if (joined === current) { reject(ROOM_NOT_FOUND); return }
+      transport.attach(connection, { role: 'spectator', spectatorId })
+      connection.send({ type: 'welcome', state: joined, role: 'spectator', seat: null, spectatorId, chat: transport.recentChat })
+      transport.setState(joined)
+      return
+    }
+
+    const chips = Math.max(0, Math.floor(metadata.chips ?? current.players[freeSeat].chips))
+    const bet = reconcileBetMulti([...current.players.filter((player) => player.name), { chips }], metadata.preferredBet ?? current.bet)
+    const joined = applyAction(current, {
+      type: 'joinP2P',
+      seat: freeSeat,
+      name: metadata.name?.trim() || 'TENNO',
+      profileId: metadata.profileId,
+      glyphId: metadata.glyphId,
+      avatarUrl: metadata.avatarUrl,
+      chips,
+      bet,
+    })
+    if (joined === current) { reject(ROOM_NOT_FOUND); return }
+    transport.attach(connection, { role: 'player', seat: freeSeat })
+    connection.send({ type: 'welcome', state: joined, role: 'player', seat: freeSeat, chat: transport.recentChat })
+    transport.setState(joined)
+  }
+  if (connection.open) ready()
+  else connection.once('open', ready)
+}
+
 export async function createP2PHost(id: string, initial: RoomState, timeoutMs = 8000): Promise<P2PTransport> {
   const peer = new Peer(id, peerOptions)
   const transport = new P2PTransport(peer, initial, 'host')
@@ -366,61 +422,7 @@ export async function createP2PHost(id: string, initial: RoomState, timeoutMs = 
     throw error
   }
 
-  peer.on('connection', (connection) => {
-    const metadata = (connection.metadata ?? {}) as Partial<JoinMetadata>
-    const reject = (message: string) => {
-      const done = () => {
-        connection.send({ type: 'error', message })
-        connection.close()
-      }
-      if (connection.open) done()
-      else connection.once('open', done)
-    }
-
-    const ready = () => {
-      const current = transport.currentState
-      if (!current) { reject(ROOM_NOT_FOUND); return }
-      // Experimental P2P joiners lock stake to 0 and must not enter a staked room.
-      if (metadata.preferredBet === 0 && (current.bet ?? 0) > 0) { reject(CLOUD_STAKE_ROOM_ERROR); return }
-      const freeSeat = current.players.findIndex((player) => !player.name) as Seat
-      const asSpectator = metadata.kind === 'spectator' || freeSeat < 0 || current.status !== 'waiting'
-      if (asSpectator) {
-        const spectatorId = metadata.spectatorId || connection.peer
-        const spectator: Spectator = {
-          id: spectatorId,
-          name: metadata.name?.trim() || 'SPECTATOR',
-          profileId: metadata.profileId,
-          glyphId: metadata.glyphId,
-          avatarUrl: metadata.avatarUrl,
-        }
-        const joined = applyAction(current, { type: 'joinSpectator', spectator })
-        if (joined === current) { reject(ROOM_NOT_FOUND); return }
-        transport.attach(connection, { role: 'spectator', spectatorId })
-        connection.send({ type: 'welcome', state: joined, role: 'spectator', seat: null, spectatorId, chat: transport.recentChat })
-        transport.setState(joined)
-        return
-      }
-
-      const chips = Math.max(0, Math.floor(metadata.chips ?? current.players[freeSeat].chips))
-      const bet = reconcileBetMulti([...current.players.filter((player) => player.name), { chips }], metadata.preferredBet ?? current.bet)
-      const joined = applyAction(current, {
-        type: 'joinP2P',
-        seat: freeSeat,
-        name: metadata.name?.trim() || 'TENNO',
-        profileId: metadata.profileId,
-        glyphId: metadata.glyphId,
-        avatarUrl: metadata.avatarUrl,
-        chips,
-        bet,
-      })
-      if (joined === current) { reject(ROOM_NOT_FOUND); return }
-      transport.attach(connection, { role: 'player', seat: freeSeat })
-      connection.send({ type: 'welcome', state: joined, role: 'player', seat: freeSeat, chat: transport.recentChat })
-      transport.setState(joined)
-    }
-    if (connection.open) ready()
-    else connection.once('open', ready)
-  })
+  peer.on('connection', (connection) => wireHostConnection(transport, connection))
 
   return transport
 }
@@ -515,7 +517,7 @@ export function createCloudQuickP2PHost(
     signal?.addEventListener('abort', onAbort, { once: true })
     peer.once('error', () => finish(null))
     peer.on('connection', (connection) => {
-      if (settled) { connection.close(); return }
+      if (settled) { wireHostConnection(transport, connection); return }
       const onData = (data: unknown) => {
         if (!isHelloMessage(data)) return
         connection.off('data', onData)

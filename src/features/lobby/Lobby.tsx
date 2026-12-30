@@ -65,6 +65,7 @@ const savedMode = (): GameMode => (localStorage.getItem('portau.gamemode') === '
 const savedTurnLimit = (): number => (localStorage.getItem('portau.turnTimer') === 'false' ? 0 : 45)
 const roomId = (code: string) => `portau-room-${code}`
 const ROOM_NOT_FOUND = 'Room not found or already started'
+const STAKED_CLOUD_ONLY = 'Staked online matches require Cloud mode; choose 0 stake.'
 const NOT_ENOUGH_CHIPS = "Not enough chips for this room's stake"
 const COUNT_OPTIONS: { count: PlayerCount; label: string; title: string }[] = [
   { count: 2, label: '2P DUEL', title: 'Two players' },
@@ -263,6 +264,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingInvite, onPend
 
   const createCustom = async (requestedAmount: number) => {
     const amount = experimentalP2p ? 0 : requestedAmount
+    if (amount > 0 && !isCloudAuthEnabled) {
+      setError(STAKED_CLOUD_ONLY)
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -368,7 +373,7 @@ export function Lobby({ profile, onProfileChange, onStart, pendingInvite, onPend
   ): Promise<{ session: Session; room: RoomState }> => {
     const { transport, state, role, seat, spectatorId, chat } = await joinP2P(
       roomId(target),
-      { ...identity, preferredBet: forceZeroBet || experimentalP2p ? 0 : undefined },
+      { ...identity, preferredBet: forceZeroBet || experimentalP2p || !isCloudAuthEnabled ? 0 : undefined },
       { asSpectator, natHint: forceZeroBet || experimentalP2p, timeoutMs },
     )
     const joinedSession: Session = {
@@ -626,6 +631,10 @@ export function Lobby({ profile, onProfileChange, onStart, pendingInvite, onPend
 
   const startQuick = async (requestedAmount: number) => {
     const amount = experimentalP2p ? 0 : requestedAmount
+    if (amount > 0 && !isCloudAuthEnabled) {
+      setError(STAKED_CLOUD_ONLY)
+      return
+    }
     setBusy(true)
     setError('')
     setElapsed(0)
@@ -1312,9 +1321,14 @@ export function Lobby({ profile, onProfileChange, onStart, pendingInvite, onPend
                   <button className="ghost-button" onClick={() => setShowFriends(true)}>INVITE FRIENDS</button>
                 </div>
               </div>
-              <div className="mt-2 flex flex-wrap justify-center gap-2">
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
                 {modeBadge}
                 <p className={`lobby-mode-badge ${(room.bet ?? 0) > 0 ? 'is-blind' : ''}`}>STAKE: ◇ {(room.bet ?? 0).toLocaleString()}</p>
+                {mySession?.connectionMode && (
+                  <span className={`connection-badge is-${mySession.connectionMode}`}>
+                    {mySession.connectionMode === 'p2p' ? 'P2P DIRECT' : mySession.connectionMode === 'cloud-fallback' ? 'CLOUD FALLBACK' : 'CLOUD ONLINE'}
+                  </span>
+                )}
               </div>
               <p className="mt-3 font-rajdhani text-[11px] tracking-[0.3em] text-cyan-200/70">
                 PLAYERS ({namedPlayers.length}/{room.playerCount ?? room.players.length})
