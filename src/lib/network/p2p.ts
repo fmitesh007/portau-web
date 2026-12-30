@@ -1,7 +1,11 @@
 import { Peer, type DataConnection } from 'peerjs'
 import { applyAction, createRoom, makeCode, MAX_CHAT_MESSAGES, reconcileBet, reconcileBetMulti } from '../game/cards'
 import { CLOUD_STAKE_ROOM_ERROR, EXPERIMENTAL_NAT_ERROR } from '../transport'
+import { parseIceServers } from './iceServers'
 import type { ChatMessage, GameAction, GameMode, GameTransport, PlayerIdentity, PlayerRole, RoomState, Seat, Spectator } from '../../types/game'
+
+const iceServers = parseIceServers(import.meta.env.VITE_ICE_SERVERS)
+const peerOptions = { config: { iceServers } }
 
 const ROOM_NOT_FOUND = 'Room not found or already started'
 export const PEER_ID_UNAVAILABLE = 'Peer ID unavailable'
@@ -344,7 +348,7 @@ const isErrorType = (error: unknown, type: string): boolean =>
   (error as { type?: string } | null)?.type === type
 
 export async function createP2PHost(id: string, initial: RoomState): Promise<P2PTransport> {
-  const peer = new Peer(id)
+  const peer = new Peer(id, peerOptions)
   const transport = new P2PTransport(peer, initial, 'host')
   try {
     await new Promise<void>((resolve, reject) => {
@@ -428,7 +432,7 @@ export async function joinP2P(
   identity: PlayerIdentity & { preferredBet?: number },
   options: { timeoutMs?: number; asSpectator?: boolean; natHint?: boolean } = {},
 ): Promise<{ transport: P2PTransport; state: RoomState; role: PlayerRole; seat: Seat | null; spectatorId?: string; chat: ChatMessage[] }> {
-  const peer = new Peer()
+  const peer = new Peer(peerOptions)
   const transport = new P2PTransport(peer, null, 'joiner')
   const timeoutMs = options.timeoutMs ?? 6000
   const natError = options.natHint ? EXPERIMENTAL_NAT_ERROR : ROOM_NOT_FOUND
@@ -491,7 +495,7 @@ export function createCloudQuickP2PHost(
 ): Promise<P2PTransport | null> {
   let peer: Peer
   try {
-    peer = new Peer(`portau-room-${code}`)
+    peer = new Peer(`portau-room-${code}`, peerOptions)
   } catch {
     return Promise.resolve(null)
   }
@@ -541,7 +545,7 @@ export function joinCloudQuickP2P(
 ): Promise<P2PTransport | null> {
   let peer: Peer
   try {
-    peer = new Peer()
+    peer = new Peer(peerOptions)
   } catch {
     return Promise.resolve(null)
   }
@@ -590,7 +594,7 @@ export async function createP2PQuickHost(
   hostPref: number,
   turnLimitSec = 45,
 ): Promise<P2PTransport> {
-  const peer = new Peer(id)
+  const peer = new Peer(id, peerOptions)
   const transport = new P2PTransport(peer, null, 'host')
   try {
     await new Promise<void>((resolve, reject) => {
@@ -654,7 +658,7 @@ export async function joinP2PQuick(
   timeoutMs = 8000,
   natHint = false,
 ): Promise<{ transport: P2PTransport; state: RoomState }> {
-  const peer = new Peer()
+  const peer = new Peer(peerOptions)
   const transport = new P2PTransport(peer, null, 'joiner')
   const failMessage = natHint ? EXPERIMENTAL_NAT_ERROR : MATCH_JOIN_FAILED
 
