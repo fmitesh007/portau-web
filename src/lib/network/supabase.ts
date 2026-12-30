@@ -43,7 +43,7 @@ export async function deleteStalePublicRooms(): Promise<void> {
 }
 
 // Filter room.state in JS: generated columns may not exist on older databases.
-export async function findPublicRoom(gameMode: GameMode, excludeCode?: string): Promise<RoomState | null> {
+export async function findPublicRoom(gameMode: GameMode, excludeCode?: string, bet?: number): Promise<RoomState | null> {
   if (!supabase) return null
   void deleteStalePublicRooms()
   const { data, error } = await supabase
@@ -57,6 +57,7 @@ export async function findPublicRoom(gameMode: GameMode, excludeCode?: string): 
     const state = row.state as RoomState | null | undefined
     return state?.status === 'waiting'
       && state.gameMode === gameMode
+      && (bet === undefined || (state.bet ?? 0) === bet)
       && state.players.filter((player) => player.name).length < (state.playerCount ?? state.players.length)
       && row.code !== excludeCode
   })

@@ -47,6 +47,7 @@ type Props = {
   isOnline?: boolean
   isCustom?: boolean
   isCloudRoom?: boolean
+  connectionMode?: 'p2p' | 'cloud' | 'cloud-fallback'
   transportLabel?: string
   disconnected?: boolean
   // Local, P2P host, or the Cloud current player may fire the turn timeout.
@@ -521,7 +522,7 @@ function RosterList({ state, profile, cloudMode, friendSnapshot, friendBusyKey, 
   )
 }
 
-export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, isCustom = false, isCloudRoom = false, transportLabel, disconnected, timeoutAuthority = false, friendPresence = {} }: Props) {
+export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, playerId, role, chatTransport, initialChat, profile, onProfileChange, onLogout, isOnline, isCustom = false, isCloudRoom = false, connectionMode, transportLabel, disconnected, timeoutAuthority = false, friendPresence = {} }: Props) {
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null)
   const [discardOver, setDiscardOver] = useState(false)
   const [showStore, setShowStore] = useState(false)
@@ -1206,6 +1207,11 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
         <div className="table-top-hud grid grid-cols-3 items-start pt-3">
           <div className="table-top-left min-w-0">
             <div className={`table-top-left-inner ${isSpectator ? 'is-spectator' : ''}`}>
+              {connectionMode && (
+                <span className={`connection-badge is-${connectionMode}`}>
+                  {connectionMode === 'p2p' ? 'P2P DIRECT' : connectionMode === 'cloud-fallback' ? 'CLOUD FALLBACK' : 'CLOUD ONLINE'}
+                </span>
+              )}
               {experimentalP2p && !isCloudRoom && <span className="experimental-p2p-badge">EXPERIMENTAL P2P · 0 STAKE</span>}
               {squadBadge && <span className="squad-badge">{squadBadge}</span>}
               {isSpectator && (
@@ -1673,7 +1679,17 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
             profile={profile}
             onProfileChange={onProfileChange}
             onLogout={onLogout}
-            transportLabel={isCloudRoom ? 'CLOUD ONLINE' : isCloudAuthEnabled && experimentalP2p ? 'EXPERIMENTAL P2P' : (transportLabel ?? 'P2P / LOCAL MODE')}
+            transportLabel={
+              connectionMode === 'p2p'
+                ? 'P2P DIRECT'
+                : connectionMode === 'cloud-fallback'
+                  ? 'CLOUD FALLBACK'
+                  : isCloudRoom
+                    ? 'CLOUD ONLINE'
+                    : isCloudAuthEnabled && experimentalP2p
+                      ? 'EXPERIMENTAL P2P'
+                      : (transportLabel ?? 'P2P / LOCAL MODE')
+            }
             dragOnly={dragOnly}
             onDragOnlyChange={setDragOnlyPref}
             turnTimer={turnTimer}
@@ -1714,7 +1730,7 @@ export function GameTable({ state, seat, onAction, onUiBlockedChange, onLeave, p
               gameMode: state.gameMode,
               playerCount: state.players.length,
               bet: state.bet ?? 0,
-              transport: isCloudRoom ? 'cloud' : 'p2p',
+              transport: connectionMode === 'p2p' || (!connectionMode && !isCloudRoom) ? 'p2p' : 'cloud',
             }}
             onClose={() => setShowFriends(false)}
           />

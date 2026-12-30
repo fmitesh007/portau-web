@@ -178,6 +178,8 @@ export interface Session {
   origin?: 'custom' | 'quick' | 'bot' | 'spectate'
   // True when an online session is backed by a Supabase room even if a P2P quick transport attaches.
   cloudRoom?: boolean
+  // Actual gameplay transport for online sessions: direct P2P, Realtime-only, or Realtime fallback.
+  connectionMode?: 'p2p' | 'cloud' | 'cloud-fallback'
   chat?: ChatMessage[]
   baseRevision?: number
   transport?: GameTransport

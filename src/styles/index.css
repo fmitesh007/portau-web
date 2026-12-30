@@ -1023,6 +1023,25 @@ input:-webkit-autofill:focus {
   color: rgba(0, 216, 255, 0.8);
 }
 .transport-badge.is-p2p { border-color: rgba(180, 160, 255, 0.3); color: rgba(190, 175, 255, 0.85); }
+.connection-badge {
+  display: inline-block;
+  flex: none;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid rgba(0, 216, 255, 0.32);
+  background: rgba(3, 14, 20, 0.82);
+  font-family: var(--font-rajdhani);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+.connection-badge.is-p2p { border-color: rgba(180, 160, 255, 0.45); color: rgba(206, 194, 255, 0.95); }
+.connection-badge.is-cloud { border-color: rgba(0, 216, 255, 0.35); color: #b8f0ff; }
+.connection-badge.is-cloud-fallback { border-color: rgba(255, 190, 92, 0.5); color: #ffd894; }
+.table-top-left-inner.is-spectator .connection-badge { padding: 0; border: 0; background: none; box-shadow: none; font-size: clamp(0.55rem, 1.6vh, 0.68rem); }
+@media (max-width: 720px) {
+  .connection-badge { padding: 0.15rem 0.35rem; font-size: 0.52rem; }
+}
 .lobby-disclaimer {
   max-width: 34rem;
   margin: 0.9rem auto 0;

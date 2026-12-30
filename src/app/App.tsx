@@ -280,6 +280,7 @@ export default function App() {
           isOnline={session.mode === 'online'}
           isCustom={Boolean(session.custom)}
           isCloudRoom={Boolean(session.cloudRoom) || (!session.transport && isCloudAuthEnabled && session.mode === 'online')}
+          connectionMode={session.connectionMode}
           transportLabel={transportLabel()}
           disconnected={disconnected}
           timeoutAuthority={timeoutAuthority}

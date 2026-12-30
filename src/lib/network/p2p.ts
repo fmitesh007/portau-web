@@ -345,7 +345,7 @@ export class P2PTransport implements GameTransport {
 const isErrorType = (error: unknown, type: string): boolean =>
   (error as { type?: string } | null)?.type === type
 
-export async function createP2PHost(id: string, initial: RoomState): Promise<P2PTransport> {
+export async function createP2PHost(id: string, initial: RoomState, timeoutMs = 8000): Promise<P2PTransport> {
   const peer = new Peer(id, peerOptions)
   const transport = new P2PTransport(peer, initial, 'host')
   try {
@@ -353,7 +353,7 @@ export async function createP2PHost(id: string, initial: RoomState): Promise<P2P
       const timer = window.setTimeout(() => {
         peer.destroy()
         reject(new Error('PeerJS open timed out'))
-      }, 8000)
+      }, timeoutMs)
       peer.once('open', () => { window.clearTimeout(timer); resolve() })
       peer.once('error', (error) => {
         window.clearTimeout(timer)
@@ -482,7 +482,7 @@ export async function joinP2P(
   })
 }
 
-export const CLOUD_QUICK_P2P_TIMEOUT_MS = 4000
+export const CLOUD_QUICK_P2P_TIMEOUT_MS = 5000
 
 // Cloud quick match already paired in Supabase; only now expose the room peer ID.
 export function createCloudQuickP2PHost(
